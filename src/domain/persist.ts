@@ -18,14 +18,12 @@ export async function persistPanel(
   if (lookup) {
     const fields = lookup.extract(run.output);
     const keywords = lookup.extractKeywords?.(run.output);
-    const series = lookup.extractSeries?.(run.output);
     const ranked = lookup.extractRanked?.(run.output);
     payload = fields.length
       ? {
           kind: "fields",
           fields,
           ...(keywords ? { keywords } : {}),
-          ...(series?.length ? { series } : {}),
           ...(ranked ? { ranked } : {}),
         }
       : { kind: "none", reason: "The Provider has no data for this domain." };

@@ -11,7 +11,7 @@ import { arcClass, REST_ARC, REST_SWATCH, swatchClass, TONE_FILL } from "./palet
  * |---|---|---|---|
  * | Channel share (a fixed set of channels) | Part of a whole, **the whole closes** | Donut | It used to be an 8px stacked bar: a 0.05% segment was under one pixel and simply invisible |
  * | Visitor countries (a top few, not summing to 1) | Part of a whole, **the whole is incomplete** | Horizontal bars | A donut would imply this is everything, while the remaining countries are not listed — that is a lie |
- * | Three months of visits | Three discrete months | Line | What a reader wants is the **change**; bars sit side by side and leave you to join them up in your head |
+ * | Visits by month | Up to twelve discrete months | Line | What a reader wants is the **change**; bars sit side by side and leave you to join them up in your head |
  * | Domain Rating / Spam score | A bounded 0–100 score | Meter | A bare 71 has no denominator, so a reader cannot tell whether 71 is high or low |
  *
  * The colour rules, sorted by what the colour is saying:

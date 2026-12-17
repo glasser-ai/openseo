@@ -22,28 +22,18 @@ import {
   type LookupField,
   type LookupId,
   type RankedRow,
-  type SeriesPoint,
 } from "./lookups.js";
 import { marketOf } from "./markets.js";
 import { persistPanel } from "./persist.js";
 import {
   extractTraffic,
   TRAFFIC_ENDPOINT,
+  TRAFFIC_MONTHS,
   TRAFFIC_PROVIDER,
   type TrafficPanel,
+  trafficInput,
 } from "./traffic.js";
 
-/**
- * Website traffic on Similarweb's terms, via apify's
- * `tri_angle/fast-similarweb-scraper`.
- *
- * The Endpoint looks up by domain, so a subdomain resolves on its own and does
- * not have to fall back to its registrable root, and the answer carries global
- * rank, country rank and visitor countries alongside the visit figures.
- *
- * The basis: this section measures **all-channel** visits, and the organic
- * estimate lives under Search.
- */
 export { TRAFFIC_ENDPOINT, TRAFFIC_PROVIDER } from "./traffic.js";
 
 /** The request is already running — not a failure. The panel shows a loading
@@ -69,7 +59,6 @@ export type RunResult =
       readonly ok: true;
       readonly fields: readonly LookupField[];
       readonly keywords?: readonly KeywordRow[];
-      readonly series?: readonly SeriesPoint[];
       readonly ranked?: readonly RankedRow[];
       readonly runUrl: string;
       readonly chargeUsd: string | null;
@@ -118,36 +107,16 @@ function coordinate<T>(key: string, operation: () => Promise<T>): Promise<T> {
 }
 
 export function runTraffic(domain: string, force = false): Promise<TrafficResult> {
-  // The full hostname. Similarweb tracks subdomains separately and this
-  // Endpoint resolves them, so there is nothing to gain by asking about the
-  // registrable root instead.
-  return coordinate(`traffic:${domain}`, () =>
-    attemptTraffic(
-      {
-        provider: TRAFFIC_PROVIDER,
-        endpoint: TRAFFIC_ENDPOINT,
-        input: { website: domain },
-      },
-      extractTraffic,
-      force,
-    ),
-  );
+  // The full hostname. The Endpoint tracks subdomains separately, so there is
+  // nothing to gain by asking about the registrable root instead.
+  return coordinate(`traffic:${domain}`, () => attemptTraffic(domain, force));
 }
 
-type Attempt = {
-  readonly provider: string;
-  readonly endpoint: string;
-  readonly input: Record<string, unknown>;
-};
-
-/** One traffic lookup: read cache, inspect, dispatch, write cache. Both tiers
-    share this path. */
-async function attemptTraffic(
-  attempt: Attempt,
-  extract: (output: unknown) => TrafficPanel | null,
-  force: boolean,
-): Promise<TrafficResult> {
-  const { provider, endpoint, input } = attempt;
+/** One traffic lookup: read cache, inspect, dispatch, write cache. */
+async function attemptTraffic(domain: string, force: boolean): Promise<TrafficResult> {
+  const provider = TRAFFIC_PROVIDER;
+  const endpoint = TRAFFIC_ENDPOINT;
+  const input = trafficInput(domain);
 
   // The cache is used by default: this data moves on **a daily** scale, so
   // re-buying it hourly achieves nothing and costs money.
@@ -184,7 +153,7 @@ async function attemptTraffic(
   }
   rememberPrice(endpoint, detail.value.price);
 
-  if (!force && (await readPanel(endpoint, input))) return attemptTraffic(attempt, extract, false);
+  if (!force && (await readPanel(endpoint, input))) return attemptTraffic(domain, false);
   const epoch = await serialized(async () => {
     if (force) await forgetEpoch(endpoint, input);
     return epochFor(endpoint, input);
@@ -210,18 +179,18 @@ async function attemptTraffic(
     {
       purpose: { kind: "panel" },
       key,
-      typicalMicros: typicalMicros(detail.value.price),
+      typicalMicros: typicalFor(endpoint, detail.value.price),
       provider,
       endpoint,
       input,
-      domains: [domainOf(input)],
+      domains: [domain],
       maxChargeMicros: ceiling,
       idemKey,
       endpointVersion: detail.value.endpoint_version,
     },
     async (run) => {
       await persistPanel({ provider, endpoint, input }, run);
-      panel = extract(run.output);
+      panel = extractTraffic(run.output);
       runUrl = run.run_url;
       chargeUsd = run.charge_usd;
     },
@@ -261,15 +230,6 @@ async function attemptTraffic(
   return { ok: true, panel, runUrl, chargeUsd, cached: false, fetchedAt: Date.now() };
 }
 
-/** The two tiers have different input shapes, but the ledger locks by domain,
-    so the domain has to be recoverable from either. */
-function domainOf(input: Record<string, unknown>): string {
-  const website = input["website"];
-  if (typeof website === "string") return website;
-  const domains = input["domains"];
-  return Array.isArray(domains) && typeof domains[0] === "string" ? domains[0] : "";
-}
-
 /** Cache reads only — used when the panel mounts: no request, no charge, and no
     Key needed. */
 export async function peekLookup(
@@ -284,7 +244,7 @@ export async function peekLookup(
 }
 
 export const peekTraffic = (domain: string): Promise<PanelEntry | null> =>
-  readStoredPanel(TRAFFIC_ENDPOINT, { website: domain });
+  readStoredPanel(TRAFFIC_ENDPOINT, trafficInput(domain));
 
 /** market is a Market id; only lookups with byMarket read it. */
 export function runLookup(
@@ -348,7 +308,6 @@ async function runLookupOnce(
         ok: true,
         fields: cached.payload.fields,
         ...(cached.payload.keywords ? { keywords: cached.payload.keywords } : {}),
-        ...(cached.payload.series ? { series: cached.payload.series } : {}),
         ...(cached.payload.ranked ? { ranked: cached.payload.ranked } : {}),
         runUrl: cached.runUrl,
         chargeUsd: cached.chargeUsd,
@@ -394,7 +353,6 @@ async function runLookupOnce(
 
   let fields: readonly LookupField[] = [];
   let keywords: readonly KeywordRow[] | undefined;
-  let series: readonly SeriesPoint[] | undefined;
   let ranked: readonly RankedRow[] | undefined;
   let runUrl = "";
   let chargeUsd: string | null = null;
@@ -427,7 +385,6 @@ async function runLookupOnce(
       await persistPanel({ provider: lookup.provider, endpoint: lookup.endpoint, input }, run);
       fields = lookup.extract(run.output);
       keywords = lookup.extractKeywords?.(run.output);
-      series = lookup.extractSeries?.(run.output);
       ranked = lookup.extractRanked?.(run.output);
       runUrl = run.run_url;
       chargeUsd = run.charge_usd;
@@ -500,7 +457,6 @@ async function runLookupOnce(
     ok: true,
     fields,
     ...(keywords ? { keywords } : {}),
-    ...(series?.length ? { series } : {}),
     ...(ranked ? { ranked } : {}),
     runUrl,
     chargeUsd,
@@ -526,7 +482,7 @@ export function readReportState(
     const provider = id === "traffic" ? TRAFFIC_PROVIDER : lookup?.provider;
     const endpoint = id === "traffic" ? TRAFFIC_ENDPOINT : lookup?.endpoint;
     const input =
-      id === "traffic" ? { website: domain } : lookup?.buildInput(domain, marketOf(market));
+      id === "traffic" ? trafficInput(domain) : lookup?.buildInput(domain, marketOf(market));
     if (!provider || !endpoint) throw new Error("Unknown report");
     const entry = await readStoredPanel(endpoint, input);
     const pending = await unresolvedRequest(provider, endpoint, input);
@@ -590,7 +546,7 @@ export async function priceCeilings(
         const about = lookup?.subject === "page" ? subject.page : subject.domain;
         const input =
           id === "traffic"
-            ? { website: subject.domain }
+            ? trafficInput(subject.domain)
             : about && lookup
               ? lookup.buildInput(about, marketOf(subject.market))
               : null;
@@ -625,6 +581,11 @@ function chargedNothing(charge: string | null): boolean {
   }
 }
 
+/** What a lookup usually costs at the size OpenSEO asks for. Traffic pays per
+    month of history, so its base price alone would understate the charge. */
+const typicalFor = (endpoint: string, price: Parameters<typeof typicalMicros>[0]) =>
+  typicalMicros(price, endpoint === TRAFFIC_ENDPOINT ? TRAFFIC_MONTHS : 0);
+
 /** Every inspection a Run uses replaces the memo, so the loading price shown
     for a running lookup is the price that Run was admitted with. */
 function rememberPrice(endpoint: string, rule: Parameters<typeof maxChargeMicros>[0]): void {
@@ -634,7 +595,7 @@ function rememberPrice(endpoint: string, rule: Parameters<typeof maxChargeMicros
     priceMemo.delete(endpoint);
     return;
   }
-  const typical = typicalMicros(rule);
+  const typical = typicalFor(endpoint, rule);
   priceMemo.set(endpoint, {
     price: { typical: typical === null ? null : typical.toString(), max: ceiling.toString() },
     at: Date.now(),

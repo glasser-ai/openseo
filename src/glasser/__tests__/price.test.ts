@@ -122,6 +122,23 @@ describe("typicalMicros", () => {
       typicalMicros({ rule: { type: "metered", base_usd: "0.024", cap_usd: "0.264" }, charges }),
     ).toBe(24_000n);
   });
+  it("counts the results a request asks for past those the base includes", () => {
+    const price: Price = {
+      rule: {
+        type: "base_plus_per_result",
+        base_usd: "0.0033",
+        included_results: 3,
+        per_extra_result_usd: "0.0011",
+        cap_usd: "0.0132",
+      },
+      charges,
+    };
+    expect(typicalMicros(price)).toBe(3_300n);
+    expect(typicalMicros(price, 3)).toBe(3_300n);
+    expect(typicalMicros(price, 6)).toBe(6_600n);
+    expect(typicalMicros(price, 12)).toBe(13_200n);
+    expect(typicalMicros(price, 50)).toBe(13_200n);
+  });
   it("has no typical price for per-result rules", () => {
     expect(
       typicalMicros({

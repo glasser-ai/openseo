@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getBalance } from "../../glasser/client.js";
 import { clearKey, DEFAULT_SETTINGS, setKey } from "../../ledger/store.js";
-import { AccountSettings, type Snapshot } from "../settings.js";
+import { AccountSettings, feature, type Snapshot } from "../settings.js";
 
 vi.mock("../../glasser/client.js", () => ({ getBalance: vi.fn() }));
 vi.mock("../../ledger/store.js", async (original) => ({
@@ -211,4 +211,12 @@ it("asks to wait when glasser is busy, without marking the Key", async () => {
   expect(input.getAttribute("aria-invalid")).toBe("false");
   expect(container.querySelector("#key-error")?.textContent).toContain("glasser is busy");
   expect(setKey).not.toHaveBeenCalled();
+});
+
+/* Activity lists charges from before a Provider was replaced; they must not
+   fall back to the nameless "Domain lookup". */
+it("still names charges from endpoints OpenSEO no longer uses", () => {
+  expect(feature("/tri_angle/fast-similarweb-scraper")).toBe("Whole-site traffic");
+  expect(feature("/domains/{domain}/traffic")).toBe("Whole-site traffic");
+  expect(feature("/?type=domain_rank_history")).toBe("Search traffic, 12 months");
 });

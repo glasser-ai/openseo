@@ -25,16 +25,11 @@ it("builds the same US input as before markets existed", () => {
     language_code: "en",
     limit: 25,
   });
-  expect(lookup("traffic-history").buildInput("example.com", us)).toEqual({
-    domain: "example.com",
-    database: "us",
-    display_limit: 12,
-  });
 });
 
 /* Measured 2026-10-29: DataForSEO Labs answered traffic, ranked keywords and
    relevant pages with no location (location_code null); competitors refused
-   it with 40501, and Semrush history has no all-countries database. */
+   it with 40501. */
 it("sends no location for all countries where the Provider reads every country", () => {
   expect(lookup("organic-traffic").buildInput("example.com", WORLDWIDE)).toEqual({
     targets: ["example.com"],
@@ -57,7 +52,6 @@ it("reads the fallback country, and says so, where there is no worldwide answer"
     expect(read === WORLDWIDE).toBe(item.worldwide === true);
   }
   expect(marketFor(lookup("competitors"), WORLDWIDE)).toBe(us);
-  expect(marketFor(lookup("traffic-history"), WORLDWIDE)).toBe(us);
   expect(marketFor(lookup("competitors"), brazil)).toBe(brazil);
 });
 
@@ -66,9 +60,6 @@ it("reads another country's Google with that country's language", () => {
     targets: ["example.com"],
     location_code: 2076,
     language_code: "pt",
-  });
-  expect(lookup("traffic-history").buildInput("example.com", brazil)).toMatchObject({
-    database: "br",
   });
   expect(lookup("competitors").buildInput("example.com", brazil)).toEqual({
     target: "example.com",

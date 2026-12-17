@@ -53,8 +53,16 @@ const date = (at: number) =>
   });
 /** Names come from the same table the panel uses, so one charge cannot go by
     two names in two places. */
-const feature = (endpoint: string) => {
+/** Endpoints earlier versions bought from. Activity still lists those charges,
+    and each keeps the name it had when it was bought. */
+const RETIRED: Readonly<Record<string, string>> = {
+  "/tri_angle/fast-similarweb-scraper": REPORT_TITLE.traffic,
+  "/?type=domain_rank_history": "Search traffic, 12 months",
+};
+export const feature = (endpoint: string) => {
   if (endpoint === TRAFFIC_ENDPOINT) return REPORT_TITLE.traffic;
+  const retired = RETIRED[endpoint];
+  if (retired) return retired;
   const id = LOOKUPS.find((lookup) => lookup.endpoint === endpoint)?.id;
   return id ? REPORT_TITLE[id] : "Domain lookup";
 };

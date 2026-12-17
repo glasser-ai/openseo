@@ -1,8 +1,7 @@
 /**
  * The country a Search report reads Google in.
  *
- * DataForSEO keys on a location and a language, Semrush on its own regional
- * database, so each market carries both. The language is the one most of the
+ * DataForSEO keys on a location and a language. The language is the one most of the
  * country searches in: DataForSEO Labs answers nothing for a pair it does not
  * index, such as Japan in English.
  *
@@ -11,7 +10,7 @@
  * in the answer). A country is the detail a user asks for, not the start.
  */
 export type Country = {
-  /** Semrush's database name, which also serves as the stored id. */
+  /** The stored id. */
   readonly id: string;
   readonly name: string;
   readonly locationCode: number;
@@ -53,9 +52,9 @@ export const MARKETS: readonly Market[] = [WORLDWIDE, ...COUNTRIES];
 
 export const DEFAULT_MARKET: Market = WORLDWIDE;
 
-/** Where a report reads one country only — Semrush's history, DataForSEO's
-    competitors (40501 Invalid Field: 'location_name' without one) — all
-    countries reads as the United States, and the card says so. */
+/** Where a report reads one country only — DataForSEO's competitors (40501
+    Invalid Field: 'location_name' without one) — all countries reads as the
+    United States, and the card says so. */
 export const FALLBACK_COUNTRY = COUNTRIES[0] as Country;
 
 export const countryOf = (market: Market): Country =>

@@ -147,11 +147,20 @@ function formatted(usd: string): string {
  * rule has no single typical price (per_result, per_token, or a rule this build
  * does not know). The README's "about $0.06" figures are these; the reservation
  * still uses maxChargeMicros.
+ *
+ * `results` is how many results the request asks for, when OpenSEO knows: a
+ * base_plus_per_result rule charges for each one past those the base includes.
  */
-export function typicalMicros(price: Price): Micros | null {
+export function typicalMicros(price: Price, results = 0): Micros | null {
   const r = known(price.rule);
   if (r === null) return null;
   if (r.type === "flat") return usdToMicros(r.amount_usd);
-  if (r.type === "base_plus_per_result" || r.type === "metered") return usdToMicros(r.base_usd);
+  if (r.type === "metered") return usdToMicros(r.base_usd);
+  if (r.type === "base_plus_per_result") {
+    const extra = BigInt(Math.max(0, results - r.included_results));
+    const cost = usdToMicros(r.base_usd) + extra * usdToMicros(r.per_extra_result_usd);
+    const cap = usdToMicros(r.cap_usd);
+    return cost < cap ? cost : cap;
+  }
   return null;
 }
