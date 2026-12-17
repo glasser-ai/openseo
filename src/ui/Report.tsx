@@ -7,7 +7,6 @@ import {
   type LookupId,
   marketFor,
   REPORT_TITLE,
-  type SeriesPoint,
 } from "../domain/lookups.js";
 import { MARKETS, type Market } from "../domain/markets.js";
 import { type PageTarget, pageName } from "../domain/page.js";
@@ -19,7 +18,7 @@ import { formatUsd, usdToMicros } from "../ledger/micros.js";
 import { BUDGET_REACHED } from "../ledger/store.js";
 import { AiCitations } from "./AiCitations.jsx";
 import { AiCrawlers } from "./AiCrawlers.jsx";
-import { Meter, MonthlyLine } from "./charts.jsx";
+import { Meter } from "./charts.jsx";
 import { KeywordTable } from "./KeywordTable.jsx";
 import type { Tab } from "./navigation.js";
 import { PageChecks } from "./PageChecks.jsx";
@@ -62,7 +61,7 @@ const SECTIONS: Record<Tab, { readonly title: string; readonly ids: readonly Rep
   // they come with the section rather than behind a second click.
   search: {
     title: "Search",
-    ids: ["organic-traffic", "traffic-history", "ranked-keywords", "competitors", "top-pages"],
+    ids: ["organic-traffic", "ranked-keywords", "competitors", "top-pages"],
   },
   // AI citations cost $0.132, more than the rest of the overview together, so
   // they are bought only when someone opens this section.
@@ -398,7 +397,6 @@ const TAB_OF: Record<ReportId, Tab> = {
   backlinks: "backlinks",
   "organic-traffic": "search",
   "ranked-keywords": "search",
-  "traffic-history": "search",
   competitors: "search",
   "top-pages": "search",
   "page-keywords": "page",
@@ -537,9 +535,7 @@ const FIELD_METRIC: Record<string, Metric> = {
   "Referring pages": "backlinks",
   "Referring IPs": "referring-domains",
   "Est. organic visits / month": "organic-visits",
-  "Organic visits / month": "organic-visits",
   "Ranking keywords": "ranking-keywords",
-  "Organic keywords": "ranking-keywords",
 };
 
 /**
@@ -677,7 +673,7 @@ function ActivityRow({
       </div>
       {busy && long && (
         <p className="mt-1.5">
-          Still going. This Provider runs the lookup as a job, so it can take a little longer.
+          Still going. A Provider can take longer for a site it has not looked up recently.
         </p>
       )}
     </div>
@@ -731,8 +727,7 @@ function Placeholder() {
   );
 }
 
-/** After 8 seconds, add a sentence — these Endpoints run asynchronous jobs, and
-    a long silence reads as a hang. */
+/** After 8 seconds, add a sentence: a long silence reads as a hang. */
 function useLongWait(busy: boolean): boolean {
   const [long, setLong] = useState(false);
   useEffect(() => {
@@ -868,7 +863,6 @@ function Panel({
                 );
               })}
             </div>
-            {payload.series && payload.series.length > 1 && <SeriesBlock points={payload.series} />}
           </>
         )
       ) : payload?.kind === "none" ? (
@@ -1073,42 +1067,8 @@ function Linked({ value }: { readonly value: string }) {
   );
 }
 
-/** "Oct 2025 – Sep 2026". Within one year the year is written once. */
-function seriesRange(points: readonly { date: string }[]): string {
-  const label = (iso: string, withYear: boolean) => {
-    const date = new Date(`${iso}T00:00:00Z`);
-    return Number.isNaN(date.getTime())
-      ? iso
-      : date.toLocaleString("en-US", {
-          month: "short",
-          timeZone: "UTC",
-          ...(withYear ? { year: "numeric" } : {}),
-        });
-  };
-  const first = points[0]?.date ?? "";
-  const last = points.at(-1)?.date ?? "";
-  const sameYear = first.slice(0, 4) === last.slice(0, 4);
-  return `${label(first, !sameYear)} – ${label(last, true)}`;
-}
-
-/** The month-by-month line under a card's figures, with its range stated so
-    nobody wonders whether it was truncated. */
-function SeriesBlock({ points }: { readonly points: readonly SeriesPoint[] }) {
-  return (
-    <div className="mt-6 border-t border-border pt-4">
-      <div className="flex items-baseline gap-2">
-        <h3 className="text-body font-semibold">By month</h3>
-        <span className="ml-auto text-small text-muted-foreground">{seriesRange(points)}</span>
-      </div>
-      <div className="mt-3">
-        <MonthlyLine points={points} format={compact} />
-      </div>
-    </div>
-  );
-}
-
 function attributionFor(id: ReportId) {
-  if (id === "traffic") return { label: "Similarweb data", href: "https://www.similarweb.com/" };
+  if (id === "traffic") return { label: "Data by TabAPI", href: "https://tabapi.com/" };
   return LOOKUPS.find((lookup) => lookup.id === (id as LookupId))?.attribution ?? null;
 }
 
@@ -1127,7 +1087,8 @@ const BLURB: Record<ReportId, string> = {
     LookupId,
     string
   >),
-  traffic: "Monthly visits, engagement and where visits come from, as Similarweb estimates them.",
+  traffic:
+    "Monthly visits, engagement and where visits come from, with twelve months of history. Estimates, not measured counts.",
 };
 
 /**

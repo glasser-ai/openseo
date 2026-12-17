@@ -153,10 +153,10 @@ describe("report purchase and cache behavior", () => {
   });
   it("inspects and requests whole-site traffic without an automatic second Provider", async () => {
     api.dispatch.mockImplementation(async (request, persist) => {
-      // Similarweb looks up by domain, so this asks about **the full hostname**
-      // and does not fall back to the registrable root.
-      expect(request.input).toEqual({ website: "docs.example.com" });
-      await persist({ ...run, provider: "apify", endpoint: request.endpoint, output: null });
+      // The Endpoint looks up by domain, so this asks about **the full
+      // hostname** and does not fall back to the registrable root.
+      expect(request.input).toEqual({ domain: "docs.example.com", months: 12 });
+      await persist({ ...run, provider: "tabapi", endpoint: request.endpoint, output: null });
       return { kind: "settled", run };
     });
     expect(await runTraffic("docs.example.com", false)).toMatchObject({
@@ -166,6 +166,36 @@ describe("report purchase and cache behavior", () => {
     });
     expect(api.dispatch).toHaveBeenCalledTimes(1);
     expect(await peekTraffic("docs.example.com")).toMatchObject({ payload: { kind: "none" } });
+  });
+});
+
+/* The live rule on 2026-12-17. The base covers three months, so quoting it for
+   a twelve-month request would state a quarter of what is charged. */
+it("prices traffic for the twelve months it asks for", async () => {
+  api.inspect.mockResolvedValue({
+    kind: "answered",
+    value: {
+      price: {
+        rule: {
+          type: "base_plus_per_result",
+          base_usd: "0.0033",
+          included_results: 3,
+          per_extra_result_usd: "0.0011",
+          cap_usd: "0.0132",
+          unit: "month",
+        },
+        charges: {},
+      },
+      endpoint_version: 1,
+    },
+  });
+  await runTraffic("price.example", false);
+  expect(api.dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({ typicalMicros: 13_200n, maxChargeMicros: 13_200n }),
+    expect.any(Function),
+  );
+  expect(await priceCeilings(["traffic"])).toEqual({
+    traffic: { typical: "13200", max: "13200" },
   });
 });
 

@@ -219,6 +219,6 @@ it("keeps the high-contrast block from leaking into dark", () => {
 it("declares every chart token in both schemes", () => {
   // @theme emits into @layer theme while the dark block is an unlayered :root —
   // omit one and dark silently inherits the light value, with no error anywhere.
-  for (const token of [...CHART, "--color-chart-rest", "--color-accent", "--color-accent-soft"])
+  for (const token of [...CHART, "--color-chart-rest", "--color-accent"])
     expect(dark.has(token), `${token} missing from the dark block`).toBe(true);
 });

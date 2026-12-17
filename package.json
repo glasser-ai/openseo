@@ -32,6 +32,7 @@
     "effect": "4.0.0-rc.112",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "recharts": "3.11.3",
     "tldts": "7.4.13"
   },
   "devDependencies": {

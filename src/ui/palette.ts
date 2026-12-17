@@ -7,11 +7,20 @@ import type { Tone } from "../domain/thresholds.js";
  * source text, so a name assembled as `bg-chart-${n}` is invisible to it and
  * never generated — with no error either, just an empty class in the browser.
  */
-export const TONE_FILL: Record<Tone, string> = {
-  good: "bg-good",
-  warn: "bg-warn",
-  bad: "bg-bad",
-  neutral: "bg-foreground",
+export const TONE_TEXT: Record<Tone, string> = {
+  good: "text-good-text",
+  warn: "text-warn-text",
+  bad: "text-bad-text",
+  /** Inherit the surrounding foreground. */
+  neutral: "",
+};
+
+/** Fills for chart marks, which take a colour rather than a class. */
+export const TONE_COLOR: Record<Tone, string> = {
+  good: "var(--color-good)",
+  warn: "var(--color-warn)",
+  bad: "var(--color-bad)",
+  neutral: "var(--color-foreground)",
 };
 
 /**
@@ -25,15 +34,6 @@ export const TONE_WORD: Record<Tone, string> = {
   good: "good",
   warn: "check",
   bad: "problem",
-  neutral: "",
-};
-
-/** neutral is an empty string: inherit the surrounding foreground rather than
-    writing another colour for the neutral state. */
-export const TONE_TEXT: Record<Tone, string> = {
-  good: "text-good-text",
-  warn: "text-warn-text",
-  bad: "text-bad-text",
   neutral: "",
 };
 
@@ -54,15 +54,6 @@ export const CHANNEL_SLOT: Record<string, number> = {
   mail: 5,
 };
 
-export const ARC = [
-  "stroke-chart-1",
-  "stroke-chart-2",
-  "stroke-chart-3",
-  "stroke-chart-4",
-  "stroke-chart-5",
-  "stroke-chart-6",
-] as const;
-
 export const SWATCH = [
   "bg-chart-1",
   "bg-chart-2",
@@ -72,12 +63,12 @@ export const SWATCH = [
   "bg-chart-6",
 ] as const;
 
-/** The two class names for the "not attributed to any channel" segment. It is
-    not one of the slots, so it lives separately. */
-export const REST_ARC = "stroke-chart-rest";
+/** The "not attributed to any channel" segment is not one of the slots, so its
+    fill and swatch live separately. */
+export const REST_FILL = "var(--color-chart-rest)";
 export const REST_SWATCH = "bg-chart-rest";
 
-export const SLOTS = ARC.length;
+export const SLOTS = SWATCH.length;
 
 /** Slots wrap into 0..5. Out of range, negative and fractional all need a
  **determinate** landing place rather than a throw. */
@@ -133,5 +124,5 @@ export function assignSlots(keys: readonly string[]): Map<string, number> {
   return slots;
 }
 
-export const arcClass = (slot: number): string => ARC[wrap(slot)] ?? ARC[0];
+export const slotFill = (slot: number): string => `var(--color-chart-${wrap(slot) + 1})`;
 export const swatchClass = (slot: number): string => SWATCH[wrap(slot)] ?? SWATCH[0];

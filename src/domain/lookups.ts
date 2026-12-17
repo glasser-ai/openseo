@@ -15,7 +15,6 @@ export const REPORT_TITLE = {
   backlinks: "Backlinks",
   "organic-traffic": "Organic search",
   "ranked-keywords": "Ranking keywords",
-  "traffic-history": "Search traffic, 12 months",
   competitors: "Search competitors",
   "top-pages": "Top pages",
   "page-keywords": "This page's keywords",
@@ -29,17 +28,12 @@ export type LookupId =
   | "organic-traffic"
   | "ranked-keywords"
   | "backlinks"
-  | "traffic-history"
   | "competitors"
   | "top-pages"
   | "page-keywords"
   | "ai-citations"
   | "company"
   | "technologies";
-
-/** One point of a month-by-month series. Shares the traffic chart's shape so
-    the same line component draws both. */
-export type SeriesPoint = { readonly date: string; readonly visits: number };
 
 export type KeywordRow = {
   readonly keyword: string;
@@ -96,8 +90,6 @@ export type Lookup = {
       so each page is its own request and cache entry. */
   readonly subject?: "domain" | "page";
   readonly extractKeywords?: (output: unknown) => readonly KeywordRow[];
-  /** A month-by-month series drawn under the figures, oldest first. */
-  readonly extractSeries?: (output: unknown) => readonly SeriesPoint[];
   readonly extractRanked?: (output: unknown) => readonly RankedRow[];
   /**
    * How the card lays the fields out. "figures" is the default: each field a
@@ -208,49 +200,6 @@ export const LOOKUPS: readonly Lookup[] = [
       }
       return [];
     },
-  },
-  {
-    id: "traffic-history",
-    title: "Search traffic, 12 months",
-    blurb:
-      "Estimated monthly visits from Google search in the chosen country over the last twelve months, as Semrush models them — a trend, not a visit count.",
-    provider: "semrush",
-    endpoint: "/?type=domain_rank_history",
-    attribution: { label: "Data by Semrush", href: "https://www.semrush.com/" },
-    // Semrush keys on the bare domain. One charge per month returned, so the
-    // limit is the bill: 12 rows at $0.00055.
-    byMarket: true,
-    buildInput: (domain, market) => ({
-      // The panel passes the site domain already; Semrush reads it as is.
-      domain,
-      database: countryOf(market).id,
-      display_limit: 12,
-    }),
-    /**
-     * Measured 2026-10-13: {data:[{Date:"20260915", Rank:"130393",
-     * "Organic Traffic":"14289", "Organic Keywords":"22193", ...}]}, newest
-     * first, every value a string.
-     */
-    extract: (output) => {
-      const months = semrushMonths(output);
-      const latest = months[0];
-      const oldest = months.at(-1);
-      if (!latest) return [];
-      const change =
-        oldest && oldest.organic > 0 && months.length > 1
-          ? `${latest.organic >= oldest.organic ? "+" : ""}${Math.round(((latest.organic - oldest.organic) / oldest.organic) * 100)}%`
-          : "—";
-      return [
-        { label: "Organic visits / month", value: compact(latest.organic) },
-        { label: `Change over ${months.length} months`, value: change },
-        { label: "Organic keywords", value: compact(latest.keywords) },
-        { label: "Semrush rank", value: latest.rank === null ? "—" : `#${compact(latest.rank)}` },
-      ].filter((field) => field.value !== "—");
-    },
-    extractSeries: (output) =>
-      semrushMonths(output)
-        .map((month) => ({ date: month.date, visits: month.organic }))
-        .reverse(),
   },
   {
     id: "competitors",
@@ -545,36 +494,6 @@ const AI_PLATFORMS: readonly (readonly [string, string])[] = [
   ["copilot", "Copilot"],
   ["grok", "Grok"],
 ];
-
-type SemrushMonth = {
-  readonly date: string;
-  readonly organic: number;
-  readonly keywords: number;
-  readonly rank: number | null;
-};
-
-/** Semrush rows, newest first as sent. "20260915" names the month and is
-    pinned to its first day so the chart treats it as a month. */
-function semrushMonths(output: unknown): readonly SemrushMonth[] {
-  const rows = (output as { data?: unknown } | null)?.data;
-  if (!Array.isArray(rows)) return [];
-  const months: SemrushMonth[] = [];
-  for (const row of rows) {
-    if (row === null || typeof row !== "object") continue;
-    const record = row as Record<string, unknown>;
-    const raw = typeof record["Date"] === "string" ? record["Date"] : "";
-    if (!/^\d{8}$/.test(raw)) continue;
-    const organic = number(record["Organic Traffic"]);
-    if (organic === null) continue;
-    months.push({
-      date: `${raw.slice(0, 4)}-${raw.slice(4, 6)}-01`,
-      organic,
-      keywords: number(record["Organic Keywords"]) ?? 0,
-      rank: number(record["Rank"]),
-    });
-  }
-  return months;
-}
 
 /** "javascript_libraries" becomes "JavaScript libraries"; "cms" stays an
     acronym. */

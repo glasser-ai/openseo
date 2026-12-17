@@ -1,29 +1,21 @@
 /**
- * Website traffic on Similarweb's terms, through the apify
- * `tri_angle/fast-similarweb-scraper` Endpoint.
+ * Whole-site traffic, through TabAPI's `/domains/{domain}/traffic` Endpoint.
  *
- * The lookup is **by domain**, so a subdomain and a freshly registered domain
- * both resolve on their own terms, and the answer carries global rank, country
- * rank and visitor countries alongside the visit figures.
+ * The lookup is **by domain**, so a subdomain resolves on its own terms.
  *
- * The shape follows the Actor's published output:
- *   globalRank            {rank}
- *   countryRank           {countryCode, rank}
- *   engagements           {visits, bounceRate, pagePerVisit, timeOnSite}
- *   estimatedMonthlyVisits {"2024-08-01": n, ...}
- *   trafficSources        {direct, search, referrals, social, mail, paidReferrals} as 0–1 fractions
- *   topCountries          [{countryCode, countryName, visitsShare}]
- *   categoryRank          {category, rank}
- *   topKeywords           [{name, volume, cpc, estimatedValue}]
+ * The shape, measured 2026-12-17 on top.gg, wikipedia.org and traffic.cv:
+ *   overview         {month, visits, bounce_rate, pages_per_visit,
+ *                     time_on_site_seconds, global_rank, country_rank {country, rank}}
+ *   monthly_visits   [{month: "2026-11", visits}], oldest first
+ *   traffic_sources  shares as 0–1 fractions, rounded to four decimals
+ *   top_regions      [{country, name, share}]
+ *   top_keywords     [{name, volume, cpc, estimated_value}]
+ *   ai_traffic       visits by AI assistant; its unit is not documented, so it
+ *                    is not shown. The gen_ai share is.
  *
- * The last two were on the wire from the start and simply went unread — the
- * same Run that costs $0.008 for the visit figures carries them. topKeywords is
- * **not** the ranked-keywords lookup: Similarweb picks five by estimated search
- * value and reports no position, while ranked-keywords reports where the domain
- * actually sits. Two different questions, so they get two different tables.
- * These arrive as real numbers, but everything still goes through num(): a miss
- * comes back as a structurally complete row whose fields are all null or 0, and
- * that must not be read as a hit.
+ * top_keywords is **not** the ranked-keywords lookup: it holds five keywords by
+ * estimated search value with no position, while ranked-keywords reports where
+ * the domain actually sits. Two different questions, so two different tables.
  */
 /**
  * This lookup's identity. **Written once, here** — service.ts needs it to send
@@ -31,8 +23,18 @@
  * traffic one. Each used to hold its own literal, so changing Provider updated
  * only one of them and the recovery path silently wrote nothing.
  */
-export const TRAFFIC_PROVIDER = "apify";
-export const TRAFFIC_ENDPOINT = "/tri_angle/fast-similarweb-scraper";
+export const TRAFFIC_PROVIDER = "tabapi";
+export const TRAFFIC_ENDPOINT = "/domains/{domain}/traffic";
+
+/** The Endpoint's maximum. The price grows per month above three, so this is
+    also what the price estimate has to count. */
+export const TRAFFIC_MONTHS = 12;
+
+/** The one spelling of the input: the cache and the pending record key on it. */
+export const trafficInput = (domain: string): { domain: string; months: number } => ({
+  domain,
+  months: TRAFFIC_MONTHS,
+});
 
 export type Engagement = {
   readonly visits: number | null;
@@ -43,8 +45,8 @@ export type Engagement = {
 };
 
 export type SourceSlice = { readonly key: string; readonly label: string; readonly share: number };
-/** One of Similarweb's five top keywords. No position: this endpoint does not
-    report one, and inventing a dash-filled column would imply it might. */
+/** One of five top keywords. No position: this endpoint does not report one,
+    and inventing a dash-filled column would imply it might. */
 export type KeywordSlice = {
   readonly keyword: string;
   readonly volume: number | null;
@@ -60,239 +62,156 @@ export type TrafficPanel = {
   readonly globalRank: number | null;
   readonly countryRank: { readonly code: string; readonly rank: number } | null;
   readonly countries: readonly CountrySlice[];
-  readonly categoryRank: { readonly category: string; readonly rank: number } | null;
   readonly keywords: readonly KeywordSlice[];
 };
 
 /**
- * Plain-English labels for the known channels. The order is the slot order (see
- * CHANNEL_SLOT in palette.ts).
+ * Field to channel key and plain-English label. The keys of the first six are
+ * the slot keys (see CHANNEL_SLOT in palette.ts).
  *
- * **This is not a whitelist.** It used to read values for exactly these six
- * fields, so any other channel the Provider returned was dropped — and dropped
- * silently: it was absorbed into "Not attributed", which looked like the
- * Provider withholding it when in fact we never asked. That is how Display Ads
- * and Other went missing on github.com. Now **whatever the Provider sends is
- * taken**, and this table only translates the familiar ones and pins their
- * slots.
+ * **This is not a whitelist.** A field missing from it is still shown, under a
+ * name made from the field. Reading only known fields once dropped channels
+ * without a trace: their share was absorbed into "Not attributed", which looked
+ * like the Provider withholding it.
  */
-const CHANNELS: readonly (readonly [string, string])[] = [
-  ["direct", "Direct"],
-  ["search", "Search"],
-  ["referrals", "Referrals"],
-  ["social", "Social"],
-  ["paidReferrals", "Paid referrals"],
-  ["mail", "Mail"],
-];
-
-/**
- * Different spellings of the same thing. A change of Provider, or the same
- * Actor renaming a field, must not be read as the channel never arriving.
- */
-const ALIASES: Record<string, string> = {
-  organicsearch: "search",
-  paidsearch: "search",
-  displayads: "paidReferrals",
-  display: "paidReferrals",
-  paid: "paidReferrals",
-  paidreferral: "paidReferrals",
-  referral: "referrals",
-  email: "mail",
-  socialmedia: "social",
+const CHANNELS: Readonly<Record<string, readonly [key: string, label: string]>> = {
+  direct: ["direct", "Direct"],
+  search: ["search", "Search"],
+  referrals: ["referrals", "Referrals"],
+  social: ["social", "Social"],
+  paid_referrals: ["paidReferrals", "Paid referrals"],
+  mail: ["mail", "Mail"],
+  gen_ai: ["genAi", "AI assistants"],
+  affiliate: ["affiliate", "Affiliate"],
 };
 
 /**
- * "Other" and "unknown" are not channels but **the part attributed to none**.
- * So they get no row of their own and fall back into the shortfall Donut
- * computes — otherwise the ring carries two grey segments, one called Other and
- * one called Not attributed, saying the same thing.
+ * Fields that are not channels of their own:
+ *  - the organic and paid halves are already inside `search` and `social`, so
+ *    adding them would count those visits twice;
+ *  - "other" is the part attributed to no channel, which is the shortfall Donut
+ *    computes. A row of its own would say the same thing twice.
  */
-const UNATTRIBUTED = new Set(["other", "others", "unknown", "unknownchannel"]);
+const NOT_A_CHANNEL = new Set([
+  "search_organic",
+  "search_paid",
+  "social_organic",
+  "social_paid",
+  "other",
+]);
 
-const normalise = (key: string): string => key.replace(/[^a-z0-9]/gi, "").toLowerCase();
-
-const canonical = (key: string): string => {
-  const flat = normalise(key);
-  const known = CHANNELS.find(([name]) => normalise(name) === flat);
-  return known?.[0] ?? ALIASES[flat] ?? key;
-};
-
-/** An unfamiliar field still has to be displayable: `displayAds` becomes
+/** An unfamiliar field still has to be displayable: `display_ads` becomes
     "Display ads". */
 const humanise = (key: string): string => {
-  const words = key
-    .replace(/[_-]+/g, " ")
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .trim()
-    .toLowerCase();
+  const words = key.replace(/_+/g, " ").trim().toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-const labelOf = (key: string): string =>
-  CHANNELS.find(([name]) => name === key)?.[1] ?? humanise(key);
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 
-/**
- * A Run's output is the Actor's dataset. Take the first record that **looks
- * like a traffic row** rather than an index, because the wrapping (a bare
- * array, {items:[…]}, or one more layer) is not ours to decide.
- */
-function firstRow(output: unknown): Record<string, unknown> | null {
-  const seen = new Set<unknown>();
-  const walk = (node: unknown): Record<string, unknown> | null => {
-    if (node === null || typeof node !== "object" || seen.has(node)) return null;
-    seen.add(node);
-    if (Array.isArray(node)) {
-      for (const item of node) {
-        const found = walk(item);
-        if (found) return found;
-      }
-      return null;
-    }
-    const row = node as Record<string, unknown>;
-    if (row["engagements"] !== undefined || row["globalRank"] !== undefined) return row;
-    for (const value of Object.values(row)) {
-      const found = walk(value);
-      if (found) return found;
-    }
-    return null;
-  };
-  return walk(output);
-}
+const list = (value: unknown): readonly Record<string, unknown>[] =>
+  Array.isArray(value) ? value.map(record) : [];
 
 export function extractTraffic(output: unknown): TrafficPanel | null {
-  const row = firstRow(output);
-  if (!row) return null;
+  const row = record(output);
+  const overview = record(row["overview"]);
 
-  const raw = (row["engagements"] ?? {}) as Record<string, unknown>;
-  const engagement: Engagement = {
-    visits: num(raw["visits"]),
-    bounceRate: num(raw["bounceRate"]),
-    pagesPerVisit: num(raw["pagePerVisit"]),
-    timeOnSite: num(raw["timeOnSite"]),
-    period: null,
-  };
-
-  /*
-   * Take **every** field, not only the six familiar ones.
-   * Aliases fold onto one key, and their shares add rather than overwrite: if
-   * search and organicSearch both arrive, those are two halves of one channel,
-   * not the second replacing the first.
-   */
-  const rawSources = (row["trafficSources"] ?? {}) as Record<string, unknown>;
-  const totals = new Map<string, number>();
-  for (const [rawKey, rawValue] of Object.entries(rawSources)) {
-    const share = num(rawValue);
-    if (share === null || share <= 0) continue;
-    if (UNATTRIBUTED.has(normalise(rawKey))) continue;
-    const key = canonical(rawKey);
-    totals.set(key, (totals.get(key) ?? 0) + share);
-  }
-  const sources = [...totals]
-    .map(([key, share]) => ({ key, label: labelOf(key), share }))
-    .sort((a, b) => b.share - a.share);
-
-  const rawMonthly = (row["estimatedMonthlyVisits"] ?? {}) as Record<string, unknown>;
   /*
    * A month at zero is a measurement, not a gap. A new site reads 0, 0, 274,
    * and that rise is the whole story; dropping the zeros left a single dot with
-   * nothing to compare it to. Only values that are not numbers are dropped. A
-   * domain Similarweb does not track at all is still caught below, where
-   * `tracked` needs visits above zero.
+   * nothing to compare it to. The Endpoint can return fewer months than asked
+   * for, and the missing ones are not filled in: nobody measured them.
    */
-  const monthly = Object.entries(rawMonthly)
-    .flatMap(([date, value]) => {
-      const visits = num(value);
-      return visits === null || visits < 0 ? [] : [{ date, visits }];
+  const monthly = list(row["monthly_visits"])
+    .flatMap((item) => {
+      const month = item["month"];
+      const visits = num(item["visits"]);
+      return typeof month !== "string" ||
+        !/^\d{4}-\d{2}$/.test(month) ||
+        visits === null ||
+        visits < 0
+        ? []
+        : [{ date: `${month}-01`, visits }];
     })
     .sort((a, b) => a.date.localeCompare(b.date));
 
-  // The latest complete month is this section's basis, so it labels the period.
   const latest = monthly.at(-1);
-  const withPeriod: Engagement = {
-    ...engagement,
-    visits: engagement.visits ?? latest?.visits ?? null,
-    period: latest ? monthName(latest.date) : null,
+  const visits = num(overview["visits"]) ?? latest?.visits ?? null;
+  const month = overview["month"];
+  // With no visits there is no behaviour to measure. The Provider sends zeros
+  // there, and a 0% bounce rate would read as an excellent one.
+  const behaviour = (key: string) => (visits === 0 ? null : num(overview[key]));
+  const engagement: Engagement = {
+    visits,
+    bounceRate: behaviour("bounce_rate"),
+    pagesPerVisit: behaviour("pages_per_visit"),
+    timeOnSite: behaviour("time_on_site_seconds"),
+    period:
+      typeof month === "string" ? monthName(`${month}-01`) : latest ? monthName(latest.date) : null,
   };
 
-  const globalRank = num((row["globalRank"] as Record<string, unknown> | null)?.["rank"]);
-  const rawCountryRank = (row["countryRank"] ?? null) as Record<string, unknown> | null;
-  const countryRankValue = num(rawCountryRank?.["rank"]);
-  const countryCode = rawCountryRank?.["countryCode"];
+  const sources = Object.entries(record(row["traffic_sources"]))
+    .flatMap(([field, value]) => {
+      const share = num(value);
+      if (share === null || share <= 0 || NOT_A_CHANNEL.has(field)) return [];
+      const [key, label] = CHANNELS[field] ?? [field, humanise(field)];
+      return [{ key, label, share }];
+    })
+    .sort((a, b) => b.share - a.share);
 
-  const rawCategoryRank = (row["categoryRank"] ?? null) as Record<string, unknown> | null;
-  const categoryRankValue = num(rawCategoryRank?.["rank"]);
-  const categoryName = rawCategoryRank?.["category"] ?? row["category"];
+  const globalRank = num(overview["global_rank"]);
+  const country = record(overview["country_rank"]);
+  const countryRank = num(country["rank"]);
+  const countryCode = country["country"];
 
-  const keywords = (Array.isArray(row["topKeywords"]) ? row["topKeywords"] : [])
+  const keywords = list(row["top_keywords"])
     .flatMap((item) => {
-      const keyword = item as Record<string, unknown>;
-      const name = keyword["name"];
+      const name = item["name"];
       if (typeof name !== "string" || name.trim() === "") return [];
-      return [{ keyword: name, volume: num(keyword["volume"]), cpc: num(keyword["cpc"]) }];
+      // The Provider sends 0 both for "nobody bids" and for "no figure"
+      // (measured: a keyword whose source CPC is null), so 0 claims nothing.
+      const cpc = num(item["cpc"]);
+      return [{ keyword: name, volume: num(item["volume"]), cpc: cpc === 0 ? null : cpc }];
     })
     .slice(0, 5);
 
-  const countries = (Array.isArray(row["topCountries"]) ? row["topCountries"] : [])
+  const countries = list(row["top_regions"])
     .flatMap((item) => {
-      const country = item as Record<string, unknown>;
-      const share = num(country["visitsShare"]);
-      const code = country["countryCode"];
+      const share = num(item["share"]);
+      const code = item["country"];
       if (share === null || typeof code !== "string") return [];
-      const name = country["countryName"];
+      const name = item["name"];
       return [{ code, name: typeof name === "string" ? name : code, share }];
     })
     .slice(0, 5);
 
   /*
-   * The hit test must match **the server's exactly**, or the two will disagree.
-   * The catalog entry's hasResults is: globalRank.rank > 0, or
-   * engagements.visits > 0.
-   *
-   * What matters is that a miss also pushes a row, and a structurally complete
-   * one whose fields are all null or 0 — `visits: 0` is a number rather than
-   * null, so field presence cannot decide it. Testing > 0 keeps "not tracked"
-   * distinct from "zero visits this month".
+   * A miss comes back as a structurally complete answer whose figures are all
+   * null or 0, even for a domain that does not exist, so field presence cannot
+   * decide it. Any month above zero is a hit: a site whose visits have since
+   * fallen to nothing has a history worth showing.
    */
   const tracked =
     (globalRank !== null && globalRank > 0) ||
-    (withPeriod.visits !== null && withPeriod.visits > 0);
+    (visits !== null && visits > 0) ||
+    monthly.some((point) => point.visits > 0);
   return !tracked
     ? null
     : {
-        engagement: withPeriod,
+        engagement,
         sources,
         monthly,
         globalRank,
         countryRank:
-          countryRankValue !== null && typeof countryCode === "string"
-            ? { code: countryCode, rank: countryRankValue }
+          countryRank !== null && typeof countryCode === "string"
+            ? { code: countryCode, rank: countryRank }
             : null,
         countries,
-        categoryRank:
-          categoryRankValue !== null && categoryRankValue > 0 && typeof categoryName === "string"
-            ? { category: categoryLabel(categoryName), rank: categoryRankValue }
-            : null,
         keywords,
       };
-}
-
-/**
- * "Computers_Electronics_and_Technology/Computers_Electronics_and_Technology"
- * becomes "Computers electronics and technology".
- *
- * The path repeats itself when a domain sits in a parent category with no
- * subcategory, and printing both halves reads as a stutter rather than a
- * hierarchy. Distinct halves are kept and joined with a middle dot.
- */
-export function categoryLabel(raw: string): string {
-  // Each segment is a name in its own right, so each is sentence-cased. Casing
-  // the joined string instead left everything after the dot lowercase.
-  const words = (part: string) => {
-    const text = part.replace(/_+/g, " ").trim().toLowerCase();
-    return text.charAt(0).toUpperCase() + text.slice(1);
-  };
-  const parts = raw.split("/").map(words).filter(Boolean);
-  return parts.filter((part, index) => parts.indexOf(part) === index).join(" · ");
 }
 
 /** "2024-10-01" becomes "October 2024". */
@@ -308,17 +227,6 @@ function num(value: unknown): number | null {
   if (typeof value !== "string" || value.trim() === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function period(year: unknown, month: unknown): string | null {
-  const y = num(year);
-  const m = num(month);
-  if (y === null || m === null) return null;
-  return new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en-US", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
 }
 
 export function compact(value: number): string {

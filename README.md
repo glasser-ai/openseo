@@ -9,8 +9,8 @@ registration, powered by [glasser](https://glasser.ai).
 | --- | --- |
 | Domain registration | Public RDAP registries (free) |
 | Page | The open page and the site's robots.txt (free): indexing, title, description, headings, alt text, structured data; DataForSEO for the keywords the page ranks for |
-| Traffic | Similarweb through Apify |
-| Search | DataForSEO, with competitors and top pages; Semrush for the 12-month trend |
+| Traffic | TabAPI, with 12 months of history and the share of visits from AI assistants |
+| Search | DataForSEO, with competitors and top pages |
 | AI search | The site's robots.txt for AI crawler access (free); Ahrefs AI citation counts |
 | Backlinks | Ahrefs Domain Rating and DataForSEO |
 | Site | Hunter for the company, DataForSEO for the technologies |
@@ -45,14 +45,14 @@ Reports are cached locally for **7 days**, or **1 day** for empty results, and r
 and browser restarts. Opening a section automatically fetches missing or outdated results. Overview
 is a section of five, so opening the panel on a domain with nothing saved fetches all five, about
 **$0.07**; reopening it within the 7 days costs nothing. The default $5/day covers roughly 70 new
-domains. While a lookup runs, the panel shows its current price from glasser. AI search citations cost **$0.13** and the Site section about **$0.02**; each is fetched
+domains. While a lookup runs, the panel shows its current price from glasser. AI search citations cost about **$0.04** and the Site section about **$0.02**; each is fetched
 only when that section is opened. The Search section adds competitors and top pages, about
 **$0.03** together. The Page section's checks and AI crawler access are free; the keywords
 the open page ranks for cost about **$0.015** per page.
 
 Search reads Google in all countries each time the panel opens. To see one country, select it in **Google search
-in** at the top of the Search section. Search competitors and the 12-month traffic history have
-no all-countries data, so with all countries they show the United States and say so. Each choice
+in** at the top of the Search section. Search competitors have no all-countries data,
+so with all countries they show the United States and say so. Each choice
 is a separate lookup with its own charge and cache. **Refresh** requests new data. New lookups use your glasser balance; cached results are
 free to view.
 

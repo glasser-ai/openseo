@@ -1,5 +1,6 @@
 import type { LookupField } from "../domain/lookups.js";
 import { parseCompact } from "../domain/traffic.js";
+import { TrackBar } from "./charts.jsx";
 import { Figure } from "./primitives.jsx";
 
 const PLATFORMS = [
@@ -59,13 +60,8 @@ export function AiCitations({ fields }: { readonly fields: readonly LookupField[
             <tr key={row.label} className={row.count > 0 ? "" : "text-muted-foreground"}>
               <td>
                 {row.label}
-                <div className="bar-track mt-1 h-1 w-full rounded-full bg-border">
-                  {row.count > 0 && (
-                    <div
-                      className="bar-fill h-full rounded-full bg-accent"
-                      style={{ width: `${Math.max((row.count / top) * 100, 3)}%` }}
-                    />
-                  )}
+                <div className="mt-1">
+                  <TrackBar value={row.count || 0} max={top} height={4} />
                 </div>
               </td>
               <td className="tabular-nums">{row.citations}</td>
