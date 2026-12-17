@@ -76,3 +76,26 @@ it("keeps the card and says why when the registry publishes no record", async ()
   await act(async () => answer({ kind: "unsupported" }));
   expect(card()?.textContent).toContain("registry publishes no registration dates");
 });
+
+it("asks for a paid lookup only when the registry itself has no record", async () => {
+  const onMiss = vi.fn();
+  const show = async (reply: unknown, domain: string) => {
+    await act(async () => root.render(createElement(Registration, { domain, onMiss })));
+    await act(async () => answer(reply));
+  };
+  // No reply is a fault inside the extension, not a miss.
+  await show(null, "a.io");
+  await show(
+    {
+      kind: "ok",
+      fetchedAt: 0,
+      value: { registered: "2012-12-27", expires: null, updated: null, registrar: null },
+    },
+    "b.com",
+  );
+  expect(onMiss).not.toHaveBeenCalled();
+  await show({ kind: "unsupported" }, "c.io");
+  expect(onMiss).toHaveBeenCalledTimes(1);
+  // Without a Key the card says what one adds (DESIGN.md D15).
+  expect(card()?.textContent).toContain("With a glasser Key");
+});

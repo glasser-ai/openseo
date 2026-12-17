@@ -8,9 +8,9 @@ import { registrableDomain } from "./site.js";
  * format; the older WHOIS free-text format is not parsed here at all, which is
  * why the registry is asked directly rather than a WHOIS mirror.
  *
- * This is **public registry data and free**, so it is not in the catalog and
- * need not be: the one whois entry there takes limit/offset only, being a
- * paginated dump that cannot be asked about a particular domain.
+ * This is **public registry data and free**, so it is always asked first. Where
+ * it has no answer (.io and others run no public RDAP service), the Domain card
+ * falls back to the paid "registration" lookup in lookups.ts.
  *
  * Two implementation choices:
  *  1. **Not through rdap.org.** That is a third-party redirector, and the
@@ -154,3 +154,10 @@ export async function lookupRegistration(host: string): Promise<RdapResult> {
     return { kind: "failed", reason: "could not reach the domain registry" };
   }
 }
+
+/**
+ * Whether a paid lookup can have dates where the free one had none. DENIC, the
+ * .de registry, publishes neither (measured 2026-12-17, run on spiegel.de), so
+ * buying the record would charge for an empty card.
+ */
+export const publishesDates = (host: string): boolean => !registrableDomain(host).endsWith(".de");

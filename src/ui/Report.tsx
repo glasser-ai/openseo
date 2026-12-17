@@ -7,9 +7,11 @@ import {
   type LookupId,
   marketFor,
   REPORT_TITLE,
+  registrationOf,
 } from "../domain/lookups.js";
 import { MARKETS, type Market } from "../domain/markets.js";
 import { type PageTarget, pageName } from "../domain/page.js";
+import { publishesDates, type Registration as RegistrationRecord } from "../domain/rdap.js";
 import type { ReportPrice } from "../domain/service.js";
 import { ratesThisSite, registrableDomain } from "../domain/site.js";
 import { type Metric, type Tone, toneOf } from "../domain/thresholds.js";
@@ -111,15 +113,22 @@ export function Report({
   const page = target?.kind === "ok" ? target.url : "";
   const shown = ids.filter((id) => !PAGE_IDS.has(id) || page !== "");
 
+  // The free registry had no record for this domain, so the Domain card's dates
+  // have to be bought. Kept as the domain, so another site starts over.
+  const [missed, setMissed] = useState<string | null>(null);
+  const onMiss = publishesDates(domain) ? () => setMissed(domain) : undefined;
+  const buysRegistration = tab === "overview" && missed === domain;
+  const buys: readonly ReportId[] = buysRegistration ? [...ids, "registration"] : ids;
+
   const overviewLong = useLongWait(ids.some((id) => results[id]?.running === true));
-  const prices = usePrices(ids, hasKey, { domain, page, market: market.id });
+  const prices = usePrices(buys, hasKey, { domain, page, market: market.id });
 
   // Read saved results first. Attempt each missing or outdated report only once
   // per domain; failures require an explicit retry. The worker checks budgets.
   const fired = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!hasKey) return;
-    for (const id of ids) {
+    for (const id of buys) {
       const state = results[id];
       if (!state || state.loading || state.running || state.error) continue;
       // The tab can show a new page while the last scan still names the old
@@ -152,7 +161,29 @@ export function Report({
       <div className="flex flex-col gap-4 py-4">
         {!hasKey && <ConnectKey onSettings={onSettings} />}
         {/* The free block, so it comes first — it is here without a Key too. */}
-        <Registration domain={domain} />
+        <Registration
+          domain={domain}
+          onMiss={onMiss}
+          paid={
+            // A saved record shows without a Key, like every other paid card.
+            buysRegistration && (hasKey || results.registration.entry)
+              ? {
+                  value: boughtRegistration(results.registration),
+                  waiting: !results.registration.entry && !results.registration.error,
+                  foot: (
+                    <PaidFoot
+                      id="registration"
+                      hasKey={hasKey}
+                      state={results.registration}
+                      price={prices["registration"] ?? null}
+                      onSettings={onSettings}
+                      onRun={() => void run("registration", true)}
+                    />
+                  ),
+                }
+              : null
+          }
+        />
         <section className="report-card">
           <h2 className="text-section font-semibold tracking-tight">At a glance</h2>
           <ul className="m-0 mt-3 list-none p-0">
@@ -403,6 +434,7 @@ const TAB_OF: Record<ReportId, Tab> = {
   "ai-citations": "ai",
   company: "site",
   technologies: "site",
+  registration: "overview",
 };
 
 /** One summary row: name, number, age. If it was never bought, say so rather
@@ -762,7 +794,6 @@ function Panel({
   readonly onSettings: () => void;
   readonly onRun: () => void;
 }) {
-  const longWait = useLongWait(state?.running === true || state?.loading === true);
   if (!state) return null;
   const entry = state.entry;
   const payload = entry?.payload;
@@ -873,6 +904,38 @@ function Panel({
         <p className="mt-3 text-muted-foreground">{BLURB[id]}</p>
       ) : null}
 
+      <PaidFoot
+        id={id}
+        hasKey={hasKey}
+        state={state}
+        price={price}
+        onSettings={onSettings}
+        onRun={onRun}
+      />
+    </section>
+  );
+}
+
+/** What every paid card ends with: the activity row, then the failure if any. */
+function PaidFoot({
+  id,
+  hasKey,
+  state,
+  price,
+  onSettings,
+  onRun,
+}: {
+  readonly id: ReportId;
+  readonly hasKey: boolean;
+  readonly state: ResultState;
+  readonly price: ReportPrice | null;
+  readonly onSettings: () => void;
+  readonly onRun: () => void;
+}) {
+  const longWait = useLongWait(state.running || state.loading);
+  const { entry } = state;
+  return (
+    <>
       {/*
         Status and actions live on this one row — see ActivityRow.
         **Do not hide the whole row on hasKey**: the age, the charge and above all
@@ -974,8 +1037,13 @@ function Panel({
           )}
         </div>
       ) : null}
-    </section>
+    </>
   );
+}
+
+/** The bought record, or null while it is missing or holds no dates. */
+function boughtRegistration({ entry }: ResultState): RegistrationRecord | null {
+  return entry?.payload.kind === "fields" ? registrationOf(entry.payload.fields) : null;
 }
 
 const layoutOf = (id: ReportId): "figures" | "facts" =>

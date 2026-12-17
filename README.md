@@ -7,7 +7,7 @@ registration, powered by [glasser](https://glasser.ai).
 
 | Report | Source |
 | --- | --- |
-| Domain registration | Public RDAP registries (free) |
+| Domain registration | Public RDAP registries (free); TabAPI where a registry has no public service, such as `.io` |
 | Page | The open page and the site's robots.txt (free): indexing, title, description, headings, alt text, structured data; DataForSEO for the keywords the page ranks for |
 | Traffic | TabAPI, with 12 months of history and the share of visits from AI assistants |
 | Search | DataForSEO, with competitors and top pages |
@@ -44,7 +44,9 @@ folder to preserve the extension identity and saved settings.
 Reports are cached locally for **7 days**, or **1 day** for empty results, and reused across tabs
 and browser restarts. Opening a section automatically fetches missing or outdated results. Overview
 is a section of five, so opening the panel on a domain with nothing saved fetches all five, about
-**$0.07**; reopening it within the 7 days costs nothing. The default $5/day covers roughly 70 new
+**$0.07**; reopening it within the 7 days costs nothing. Where the free registry has no record, as for `.io`
+or `.co`, Overview also buys the registration dates for about **$0.001**; `.de` publishes none, so
+nothing is bought. The default $5/day covers roughly 70 new
 domains. While a lookup runs, the panel shows its current price from glasser. AI search citations cost about **$0.04** and the Site section about **$0.02**; each is fetched
 only when that section is opened. The Search section adds competitors and top pages, about
 **$0.03** together. The Page section's checks and AI crawler access are free; the keywords
