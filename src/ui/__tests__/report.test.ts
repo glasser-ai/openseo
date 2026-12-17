@@ -555,3 +555,66 @@ it("does not read the page for sections that do not need it", async () => {
   await render(true, "backlinks");
   expect(send.mock.calls.some(([message]) => message.type === "openseo:page")).toBe(false);
 });
+
+/* The free registry is asked first; its miss is what starts the paid lookup. */
+const withRegistry = (reply: unknown, bought: unknown = null) => {
+  const original = send.getMockImplementation()!;
+  send.mockImplementation(async (message) =>
+    message.type === "openseo:registration"
+      ? reply
+      : message.type === "openseo:peek" && message.lookup === "registration"
+        ? bought
+        : original(message),
+  );
+};
+const registrationLookups = () =>
+  send.mock.calls.filter(
+    ([message]) => message.type === "openseo:lookup" && message.lookup === "registration",
+  );
+
+it("buys registration once when the free registry has no record", async () => {
+  withRegistry({ kind: "unsupported" });
+  await render(true, "overview");
+  expect(registrationLookups()).toHaveLength(1);
+});
+
+it("does not buy registration the free registry answered, or without a Key", async () => {
+  withRegistry({
+    kind: "ok",
+    fetchedAt: Date.now(),
+    value: { registered: "2012-12-27", expires: null, updated: null, registrar: null },
+  });
+  await render(true, "overview");
+  expect(registrationLookups()).toHaveLength(0);
+  withRegistry({ kind: "unsupported" });
+  await act(async () => root.render(createElement("div")));
+  await render(false, "overview");
+  expect(registrationLookups()).toHaveLength(0);
+  expect(container.textContent).toContain("With a glasser Key");
+});
+
+it("shows a bought registration with its charge and Run, and does not call it free", async () => {
+  withRegistry(
+    { kind: "unsupported" },
+    {
+      ...saved,
+      chargeUsd: "0.0011",
+      payload: {
+        kind: "fields",
+        fields: [
+          { label: "Registered", value: "2012-04-07T10:09:07.000Z" },
+          { label: "Expires", value: "2027-04-07T10:09:07.000Z" },
+          { label: "Registrar", value: "Gandi SAS" },
+        ],
+      },
+    },
+  );
+  await render(true, "overview");
+  const card = [...container.querySelectorAll("section")].find(
+    (node) => node.querySelector("h2")?.textContent === "Domain",
+  )!;
+  for (const text of ["2012-04-07", "2027-04-07", "Gandi SAS", "$0.0011", "TabAPI", "View Run"])
+    expect(card.textContent).toContain(text);
+  expect(card.textContent).not.toContain("free");
+  expect(registrationLookups()).toHaveLength(0);
+});

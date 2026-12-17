@@ -1,5 +1,6 @@
 import { COUNTRIES, countryOf, type Market, placeOf } from "./markets.js";
-import { siteDomain } from "./site.js";
+import { parseRdap, type Registration } from "./rdap.js";
+import { registrableDomain, siteDomain } from "./site.js";
 
 /**
  * **One** name per concept, shared by the panel and the settings page.
@@ -21,6 +22,7 @@ export const REPORT_TITLE = {
   "ai-citations": "AI search citations",
   company: "Company",
   technologies: "Technologies",
+  registration: "Domain registration",
 } as const;
 
 export type LookupId =
@@ -33,7 +35,8 @@ export type LookupId =
   | "page-keywords"
   | "ai-citations"
   | "company"
-  | "technologies";
+  | "technologies"
+  | "registration";
 
 export type KeywordRow = {
   readonly keyword: string;
@@ -482,7 +485,54 @@ export const LOOKUPS: readonly Lookup[] = [
       return [];
     },
   },
+  /*
+   * The paid half of the Domain card. The public registry answers first and for
+   * free; this is bought only when it has no record OpenSEO can read, as for
+   * .io, .co and .me (see Report). No section lists it.
+   */
+  {
+    id: "registration",
+    title: "Domain registration",
+    blurb: "When the domain was registered and when it expires.",
+    provider: "tabapi",
+    endpoint: "/domains/{domain}/rdap",
+    attribution: { label: "Data by TabAPI", href: "https://tabapi.com/" },
+    // A registry keeps records for the registrable domain only.
+    buildInput: (domain) => ({ domain: registrableDomain(domain) }),
+    /**
+     * Measured 2026-12-17, run da8e14a3 (sentry.io): the registry's own RDAP
+     * shape, also for a registry that only speaks WHOIS. Some, such as .de,
+     * publish no dates; that answer is empty.
+     */
+    extract: (output) => {
+      const record = parseRdap(output);
+      if (!record) return [];
+      return REGISTRATION_FIELDS.flatMap(([label, key]) => {
+        const value = record[key];
+        return value === null ? [] : [{ label, value }];
+      });
+    },
+  },
 ];
+
+/** Dates are stored as the registry sends them; the card formats them. */
+const REGISTRATION_FIELDS = [
+  ["Registered", "registered"],
+  ["Expires", "expires"],
+  ["Updated", "updated"],
+  ["Registrar", "registrar"],
+] as const satisfies readonly (readonly [string, keyof Registration])[];
+
+/** The saved fields of a registration lookup, back as a record. */
+export function registrationOf(fields: readonly LookupField[]): Registration {
+  const read = (label: string) => fields.find((field) => field.label === label)?.value ?? null;
+  return {
+    registered: read("Registered"),
+    expires: read("Expires"),
+    updated: read("Updated"),
+    registrar: read("Registrar"),
+  };
+}
 
 /** The platforms Ahrefs reports, in the order the card lists them. */
 const AI_PLATFORMS: readonly (readonly [string, string])[] = [

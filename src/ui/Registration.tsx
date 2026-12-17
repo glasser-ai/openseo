@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Registration as Record_, rdapViewerUrl } from "../domain/rdap.js";
 import { registrableDomain } from "../domain/site.js";
 import { toneOf } from "../domain/thresholds.js";
@@ -9,16 +9,39 @@ type Reply =
   | { kind: "unsupported" }
   | { kind: "failed"; reason: string };
 
+/** The paid lookup, once the free registry had no record. */
+export type PaidRegistration = {
+  /** Null until it answers, or when the Provider has no dates either. */
+  readonly value: Record_ | null;
+  /** Nothing to show yet, but an answer is on its way. */
+  readonly waiting: boolean;
+  /** Price, age, charge, Run link and errors, as on every paid card. */
+  readonly foot: ReactNode;
+};
+
 /**
- * Registration details. **This section costs nothing** and needs no Key.
+ * Registration details. The public RDAP registry is asked first: it costs
+ * nothing and needs no Key, so it is there the moment the panel opens. The
+ * browser fetches it from the registry directly; it is not relayed through a
+ * server of ours.
  *
- * The data comes from the public RDAP registry, so it is there the moment the
- * panel opens, with no Key and no agreement to spend — the one free block in the
- * panel. The browser fetches it from the registry directly; it is not relayed
- * through a server of ours.
+ * About half of common endings (.io, .co, .de, .jp) have no public registry
+ * service. `onMiss` then lets the Report buy the record, which arrives as
+ * `paid`. Without a Key `paid` is null and the card says what a Key adds.
  */
-export function Registration({ domain }: { readonly domain: string }) {
+export function Registration({
+  domain,
+  onMiss,
+  paid = null,
+}: {
+  readonly domain: string;
+  /** Absent when a paid lookup could not have dates either. */
+  readonly onMiss?: (() => void) | undefined;
+  readonly paid?: PaidRegistration | null;
+}) {
   const [state, setState] = useState<Reply | null>(null);
+  const miss = useRef(onMiss);
+  miss.current = onMiss;
 
   useEffect(() => {
     let live = true;
@@ -26,7 +49,11 @@ export function Registration({ domain }: { readonly domain: string }) {
     void chrome.runtime
       .sendMessage({ type: "openseo:registration", domain })
       .then((reply: Reply | null) => {
-        if (live) setState(reply ?? { kind: "failed", reason: "no answer" });
+        if (!live) return;
+        setState(reply ?? { kind: "failed", reason: "no answer" });
+        // Only the registry's own miss is worth a purchase. No reply at all is
+        // a fault inside the extension, which a paid lookup would also meet.
+        if (reply && reply.kind !== "ok") miss.current?.();
       })
       .catch(() => {
         if (live) setState({ kind: "failed", reason: "no answer" });
@@ -38,39 +65,91 @@ export function Registration({ domain }: { readonly domain: string }) {
 
   // Still asking the registry. Without this the card was absent and then
   // suddenly present, shoving "At a glance" down the panel as it landed.
-  if (state === null) return <Placeholder domain={domain} />;
-  // A miss keeps the card and says why. It used to vanish, on the belief that
-  // a TLD without RDAP was rare — but .io, .co, .de, .jp, .es, .it and others
-  // publish none, so the Overview changed shape on many sites with no reason.
-  if (state.kind !== "ok" || (state.value.registered === null && state.value.expires === null)) {
+  if (state === null) return <Placeholder domain={domain} note="free" />;
+  if (state.kind === "ok") {
     return (
-      <section className="report-card">
-        <div className="flex flex-wrap items-baseline gap-2">
-          <h2 className="text-section font-semibold tracking-tight">Domain</h2>
-          <span className="min-w-0 break-all text-small text-muted-foreground">
-            {registrableDomain(domain)} · free
-          </span>
-        </div>
-        <p className="mt-3 text-muted-foreground">
-          {state.kind === "failed"
-            ? `Registration dates are not available: ${state.reason}.`
-            : `The .${registrableDomain(domain).split(".").pop()} registry publishes no registration dates that OpenSEO can read.`}
+      <Card domain={domain} note="free">
+        <Dates value={state.value} />
+        <p className="mt-4 border-t border-border pt-3 text-small text-muted-foreground">
+          {state.value.registrar ? `${state.value.registrar} · ` : ""}
+          {/*
+            The provenance line is the claim; the link is where to check it.
+
+            It named a record and gave no way to open one — the only figures in
+            the panel a reader could not trace back. The link goes to a
+            **readable copy** of that record, not to the JSON this panel parses:
+            see rdapViewerUrl. Same link style as View Run on the paid cards.
+          */}
+          <a
+            href={rdapViewerUrl(domain)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline decoration-muted-foreground/50 underline-offset-3 hover:text-foreground hover:decoration-current"
+            title="Read this domain's registry record"
+          >
+            Public registry record (RDAP) ↗
+          </a>
         </p>
-      </section>
+      </Card>
     );
   }
-  const { registered, expires, registrar } = state.value;
+  if (paid?.value) {
+    return (
+      <Card domain={domain}>
+        <Dates value={paid.value} />
+        {paid.value.registrar && (
+          <p className="mt-3 text-small text-muted-foreground">{paid.value.registrar}</p>
+        )}
+        {paid.foot}
+      </Card>
+    );
+  }
+  if (paid?.waiting) return <Placeholder domain={domain}>{paid.foot}</Placeholder>;
+  // A miss keeps the card and says why. It used to vanish, on the belief that
+  // a TLD without RDAP was rare, so the Overview changed shape on many sites
+  // with no reason.
+  const ending = registrableDomain(domain).split(".").pop();
+  return (
+    <Card domain={domain} {...(paid ? {} : { note: "free" })}>
+      <p className="mt-3 text-muted-foreground">
+        {state.kind === "failed"
+          ? `Registration dates are not available: ${state.reason}.`
+          : `The .${ending} registry publishes no registration dates that OpenSEO can read.`}
+        {!paid && onMiss && " With a glasser Key, OpenSEO looks them up for a small charge."}
+      </p>
+      {paid?.foot}
+    </Card>
+  );
+}
 
+function Card({
+  domain,
+  note,
+  children,
+}: {
+  readonly domain: string;
+  readonly note?: string;
+  readonly children: ReactNode;
+}) {
   return (
     <section className="report-card">
       <div className="flex flex-wrap items-baseline gap-2">
         <h2 className="text-section font-semibold tracking-tight">Domain</h2>
         <span className="min-w-0 break-all text-small text-muted-foreground">
-          {registrableDomain(domain)} · free
+          {registrableDomain(domain)}
+          {note && ` · ${note}`}
         </span>
       </div>
-      <div className="mt-3 flex flex-wrap gap-x-6 gap-y-4">
-        {/*
+      {children}
+    </section>
+  );
+}
+
+function Dates({ value }: { readonly value: Record_ }) {
+  const { registered, expires } = value;
+  return (
+    <div className="mt-3 flex flex-wrap gap-x-6 gap-y-4">
+      {/*
           The **date** is the figure, and the age is its caption.
           
           It was the other way round: "16 yr" large, with the date demoted to
@@ -83,49 +162,26 @@ export function Registration({ domain }: { readonly domain: string }) {
           The age keeps the colour band, because that is what the band is for:
           the date carries the fact, the colour carries whether it is old.
         */}
-        {registered !== null && (
-          <div className="min-w-0">
-            <div className="text-figure font-semibold leading-none tabular-nums">
-              {day(registered)}
-            </div>
-            <div className="mt-1 text-small text-muted-foreground">
-              registered ·{" "}
-              <span className={TONE_TEXT[toneOf("domain-age", months(registered))]}>
-                {age(registered)}
-              </span>
-            </div>
+      {registered !== null && (
+        <div className="min-w-0">
+          <div className="text-figure font-semibold leading-none tabular-nums">
+            {day(registered)}
           </div>
-        )}
-        {expires !== null && (
-          <div className="min-w-0">
-            <div className="text-figure font-semibold leading-none tabular-nums">
-              {day(expires)}
-            </div>
-            <div className="mt-1 text-small text-muted-foreground">expires</div>
+          <div className="mt-1 text-small text-muted-foreground">
+            registered ·{" "}
+            <span className={TONE_TEXT[toneOf("domain-age", months(registered))]}>
+              {age(registered)}
+            </span>
           </div>
-        )}
-      </div>
-      <p className="mt-4 border-t border-border pt-3 text-small text-muted-foreground">
-        {registrar ? `${registrar} · ` : ""}
-        {/*
-          The provenance line is the claim; the link is where to check it.
-          
-          It named a record and gave no way to open one — the only figures in
-          the panel a reader could not trace back. The link goes to a **readable
-          copy** of that record, not to the JSON this panel parses: see
-          rdapViewerUrl. Same link style as View Run on the paid cards.
-        */}
-        <a
-          href={rdapViewerUrl(domain)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="underline decoration-muted-foreground/50 underline-offset-3 hover:text-foreground hover:decoration-current"
-          title="Read this domain's registry record"
-        >
-          Public registry record (RDAP) ↗
-        </a>
-      </p>
-    </section>
+        </div>
+      )}
+      {expires !== null && (
+        <div className="min-w-0">
+          <div className="text-figure font-semibold leading-none tabular-nums">{day(expires)}</div>
+          <div className="mt-1 text-small text-muted-foreground">expires</div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -140,15 +196,17 @@ export function Registration({ domain }: { readonly domain: string }) {
  * dates arrive: 20px for a figure at leading-none, and a 12px bar inside 3px of
  * padding for each 18px line of small text.
  */
-function Placeholder({ domain }: { readonly domain: string }) {
+function Placeholder({
+  domain,
+  note,
+  children,
+}: {
+  readonly domain: string;
+  readonly note?: string;
+  readonly children?: ReactNode;
+}) {
   return (
-    <section className="report-card">
-      <div className="flex flex-wrap items-baseline gap-2">
-        <h2 className="text-section font-semibold tracking-tight">Domain</h2>
-        <span className="min-w-0 break-all text-small text-muted-foreground">
-          {registrableDomain(domain)} · free
-        </span>
-      </div>
+    <Card domain={domain} {...(note ? { note } : {})}>
       <div aria-hidden>
         <div className="mt-3 flex flex-wrap gap-x-6 gap-y-4">
           {[
@@ -163,11 +221,14 @@ function Placeholder({ domain }: { readonly domain: string }) {
             </div>
           ))}
         </div>
-        <div className="mt-4 border-t border-border pt-3">
-          <div className="my-[3px] h-3 w-56 animate-pulse rounded-sm bg-muted" />
-        </div>
+        {!children && (
+          <div className="mt-4 border-t border-border pt-3">
+            <div className="my-[3px] h-3 w-56 animate-pulse rounded-sm bg-muted" />
+          </div>
+        )}
       </div>
-    </section>
+      {children}
+    </Card>
   );
 }
 

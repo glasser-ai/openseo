@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
-import { LOOKUPS } from "../lookups.js";
+import { LOOKUPS, registrationOf } from "../lookups.js";
 import { DEFAULT_MARKET } from "../markets.js";
+import { publishesDates } from "../rdap.js";
 
 const lookup = (id: string) => LOOKUPS.find((item) => item.id === id)!;
 
@@ -149,4 +150,41 @@ it("reads every field Hunter fills for the company", () => {
 it("needs a company name to count as a result", () => {
   expect(lookup("company").extract({ data: { location: "Kyiv" } })).toEqual([]);
   expect(lookup("company").extract({ data: null })).toEqual([]);
+});
+
+/* Measured 2026-12-17: sentry.io in run da8e14a3, and spiegel.de, whose registry
+   publishes no dates. */
+it("reads a bought registration record, and treats one without dates as empty", () => {
+  const registration = lookup("registration");
+  const fields = registration.extract({
+    ldhName: "sentry.io",
+    events: [
+      { eventDate: "2012-04-07T10:09:07.000Z", eventAction: "registration" },
+      { eventDate: "2027-04-07T10:09:07.000Z", eventAction: "expiration" },
+      { eventDate: "2026-08-12T10:31:18.000Z", eventAction: "last changed" },
+    ],
+    entities: [{ roles: ["registrar"], vcardArray: ["vcard", [["fn", {}, "text", "Gandi SAS"]]] }],
+  });
+  expect(registrationOf(fields)).toEqual({
+    registered: "2012-04-07T10:09:07.000Z",
+    expires: "2027-04-07T10:09:07.000Z",
+    updated: "2026-08-12T10:31:18.000Z",
+    registrar: "Gandi SAS",
+  });
+  expect(
+    registration.extract({
+      ldhName: "spiegel.de",
+      events: [{ eventDate: "2021-07-26T11:00:25.000Z", eventAction: "last changed" }],
+    }),
+  ).toEqual([]);
+  expect(registration.extract(null)).toEqual([]);
+  // Registries hold records for the registrable domain only.
+  expect(registration.buildInput("docs.sentry.io", DEFAULT_MARKET)).toEqual({
+    domain: "sentry.io",
+  });
+});
+
+it("does not buy a .de record, which never has dates", () => {
+  expect(publishesDates("www.spiegel.de")).toBe(false);
+  expect(publishesDates("sentry.io")).toBe(true);
 });
