@@ -1,3 +1,4 @@
+import { type Audit, extractAudit } from "./audit.js";
 import { COUNTRIES, countryOf, type Market, placeOf } from "./markets.js";
 import { parseRdap, type Registration } from "./rdap.js";
 import { registrableDomain, siteDomain } from "./site.js";
@@ -19,6 +20,7 @@ export const REPORT_TITLE = {
   competitors: "Search competitors",
   "top-pages": "Top pages",
   "page-keywords": "This page's keywords",
+  "ai-readiness": "AI readiness",
   "ai-citations": "AI search citations",
   company: "Company",
   technologies: "Technologies",
@@ -33,6 +35,7 @@ export type LookupId =
   | "competitors"
   | "top-pages"
   | "page-keywords"
+  | "ai-readiness"
   | "ai-citations"
   | "company"
   | "technologies"
@@ -94,6 +97,7 @@ export type Lookup = {
   readonly subject?: "domain" | "page";
   readonly extractKeywords?: (output: unknown) => readonly KeywordRow[];
   readonly extractRanked?: (output: unknown) => readonly RankedRow[];
+  readonly extractAudit?: (output: unknown) => Audit | null;
   /**
    * How the card lays the fields out. "figures" is the default: each field a
    * lead number with a caption. "facts" is a label and value list for text
@@ -289,6 +293,22 @@ export const LOOKUPS: readonly Lookup[] = [
             ? `#${row.position}`
             : `#${row.position} · ${compact(row.monthlyVolume)}/mo`,
       })),
+  },
+  {
+    id: "ai-readiness",
+    title: "AI readiness",
+    blurb:
+      "Whether AI answer engines can fetch, read and quote the open page, with a score and what to fix first.",
+    provider: "tabapi",
+    endpoint: "/audit/geo",
+    attribution: { label: "Data by TabAPI", href: "https://tabapi.com/" },
+    subject: "page",
+    buildInput: (url) => ({ url }),
+    extractAudit,
+    extract: (output) => {
+      const audit = extractAudit(output);
+      return audit ? [{ label: "AI readiness score", value: String(audit.score) }] : [];
+    },
   },
   {
     id: "ai-citations",

@@ -11,7 +11,7 @@ registration, powered by [glasser](https://glasser.ai).
 | Page | The open page and the site's robots.txt (free): indexing, title, description, headings, alt text, structured data; DataForSEO for the keywords the page ranks for |
 | Traffic | TabAPI, with 12 months of history and the share of visits from AI assistants |
 | Search | DataForSEO, with competitors and top pages |
-| AI search | The site's robots.txt for AI crawler access (free); Ahrefs AI citation counts |
+| AI search | The site's robots.txt for AI crawler access (free); TabAPI for the open page's AI readiness; Ahrefs AI citation counts |
 | Backlinks | Ahrefs Domain Rating and DataForSEO |
 | Site | Hunter for the company, DataForSEO for the technologies |
 
@@ -50,7 +50,8 @@ nothing is bought. The default $5/day covers roughly 70 new
 domains. While a lookup runs, the panel shows its current price from glasser. AI search citations cost about **$0.04** and the Site section about **$0.02**; each is fetched
 only when that section is opened. The Search section adds competitors and top pages, about
 **$0.03** together. The Page section's checks and AI crawler access are free; the keywords
-the open page ranks for cost about **$0.015** per page.
+the open page ranks for cost about **$0.015** per page. The AI readiness check of the open page
+costs about **$0.002** per page.
 
 Search reads Google in all countries each time the panel opens. To see one country, select it in **Google search
 in** at the top of the Search section. Search competitors have no all-countries data,
@@ -73,9 +74,11 @@ under a shared host such as `github.io` are skipped. To stop these lookups, turn
 
 Every figure describes the site's domain: on `www.wikipedia.org` the panel reports
 `wikipedia.org` and its subdomains, and says so in the header. A site under a shared host such as
-`tenant.github.io` is reported as itself. The Page section is the exception: it reads the open page.
+`tenant.github.io` is reported as itself. The Page section and the AI readiness check are the exceptions:
+they read the open page.
 
-Only the domain is sent for lookups. No page content or telemetry.
+Lookups send the domain. The keywords and AI readiness of the open page send its address instead,
+without tracking parameters. No page content or telemetry.
 See [Privacy](PRIVACY.md).
 
 ## Development

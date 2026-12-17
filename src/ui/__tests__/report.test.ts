@@ -618,3 +618,65 @@ it("shows a bought registration with its charge and Run, and does not call it fr
   expect(card.textContent).not.toContain("free");
   expect(registrationLookups()).toHaveLength(0);
 });
+
+const auditLookups = () =>
+  send.mock.calls
+    .map(([message]) => message as { type: string; lookup?: string; domain?: string })
+    .filter((message) => message.type === "openseo:lookup" && message.lookup === "ai-readiness");
+
+it("audits the scanned page once, and names that page on the card", async () => {
+  await render(true, "ai");
+  expect(auditLookups()).toEqual([expect.objectContaining({ domain: "https://example.com/blog" })]);
+  const card = [...container.querySelectorAll("section")].find(
+    (node) => node.querySelector("h2")?.textContent === "AI readiness",
+  );
+  // The audit has no country, so nothing follows the page's name.
+  expect(card?.textContent).toMatch(/^AI readiness\/blog(?! ·)/);
+});
+
+/* Opening AI search used to send the domain only, so the rule that protects
+   private query strings has to hold here as well. */
+it("sends no page address to the audit when the query string may be private", async () => {
+  scanned = { ...pageFacts, url: "https://example.com/?token=123", canonical: null };
+  await render(true, "ai", "https://example.com/?token=123");
+  expect(auditLookups()).toEqual([]);
+  expect(container.textContent).toContain("cannot tell which page to look up");
+});
+
+it("shows a saved audit: score, what to fix and why the score is limited", async () => {
+  const original = send.getMockImplementation()!;
+  send.mockImplementation(async (message) =>
+    message.type === "openseo:peek" && message.lookup === "ai-readiness"
+      ? {
+          ...saved,
+          payload: {
+            kind: "fields",
+            fields: [{ label: "AI readiness score", value: "39" }],
+            audit: {
+              score: 39,
+              letter: "F",
+              label: "Poor",
+              cap: { reason: "noindex keeps the page out", blocked: true },
+              passed: 10,
+              warnings: 0,
+              failed: 1,
+              areas: [{ name: "Structured Data", score: null }],
+              problems: [{ title: "Indexability", status: "failed", message: "Remove noindex." }],
+              notes: ["robots.txt could not be read."],
+            },
+          },
+        }
+      : original(message),
+  );
+  await render(true, "ai");
+  for (const text of [
+    "Grade F · Poor",
+    "Score limited: noindex keeps the page out",
+    "Remove noindex.",
+    "Structured Data—",
+    "robots.txt could not be read.",
+  ])
+    expect(container.textContent).toContain(text);
+  expect(container.querySelector('[data-tone="bad"]')?.textContent).toBe("39");
+  expect(auditLookups()).toEqual([]);
+});
