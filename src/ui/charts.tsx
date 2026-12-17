@@ -1,10 +1,28 @@
 import { useState } from "react";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  LabelList,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  useChartWidth,
+  XAxis,
+  YAxis,
+} from "recharts";
 import type { Tone } from "../domain/thresholds.js";
-import { percent } from "../domain/traffic.js";
-import { arcClass, REST_ARC, REST_SWATCH, swatchClass, TONE_FILL } from "./palette.js";
+import { compact, percent } from "../domain/traffic.js";
+import { REST_FILL, REST_SWATCH, slotFill, swatchClass, TONE_COLOR } from "./palette.js";
 
 /**
- * Chart components. The mark is chosen by **what the number is doing**, not by
+ * Chart components, all drawn by Recharts. The first versions were hand-drawn
+ * SVG, and each new data shape broke another hand-placed label.
+ *
+ * The mark is chosen by **what the number is doing**, not by
  * what looks nice:
  *
  * | Data | What it is | Mark | Why not something else |
@@ -36,11 +54,13 @@ import { arcClass, REST_ARC, REST_SWATCH, swatchClass, TONE_FILL } from "./palet
  * second channel: remove all of it and these charts still read.
  */
 
+/** Shared by every chart: the panel opens often, and the report-wide
+    reduced-motion rule does not reach an animation that runs in script. */
+const STILL = { isAnimationActive: false } as const;
+const TICK = { fill: "var(--color-muted-foreground)", fontSize: "var(--text-small)" };
+
 /**
  * Donut — for the share across a **fixed set of channels**.
- *
- * Each segment is a stroked circle: dasharray sets its length, dashoffset its
- * start. Segments **abut with no gap** (see the overlap comment below).
  *
  * Summing to less than 1 is fine: the shortfall becomes a named "Not
  * attributed" segment, so the ring always closes. An **open set** like
@@ -48,145 +68,103 @@ import { arcClass, REST_ARC, REST_SWATCH, swatchClass, TONE_FILL } from "./palet
  */
 export function Donut({
   slices,
-  size = 104,
+  size = 112,
   restLabel = "Not attributed",
 }: {
   readonly slices: readonly {
     key: string;
     label: string;
     share: number;
-    /** Colour slot. Absent means the palette ran out; see the arc comment. */
+    /** Colour slot. Absent means the palette ran out; see assignSlots. */
     slot?: number;
   }[];
   readonly size?: number;
   readonly restLabel?: string;
 }) {
-  const stroke = 18;
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  /*
-   * **No gap between segments.**
-   *
-   * There used to be 5px. Back when the chart was monochrome, neighbouring
-   * segments were otherwise indistinguishable and the gap was the only thing
-   * separating them. Now each segment has its own colour (the closest pair is
-   * over deltaE 15 apart under dichromat simulation), so the gap carries no
-   * information — it only cuts white slits into a ring that is continuous.
-   *
-   * So the arcs abut, each drawing 0.6px extra to cover the join, which keeps
-   * antialiasing from leaving a hairline there.
-   */
-  const overlap = 0.6;
   const [active, setActive] = useState<string | null>(null);
 
   /*
    * The shortfall becomes **a named category**, not a hole.
    *
-   * The Provider does not guarantee all six channels: measured on openai.com it
-   * returned three, totalling 55.6%. That share used to be the track ring
-   * showing through — no name, no percentage, absent from the legend — so the
-   * gap looked like a rendering fault rather than like "this part is not
-   * attributed". It now has a colour, a label and a percentage like any other
-   * segment, and the ring closes again.
+   * The Provider does not guarantee every channel: measured on openai.com it
+   * returned three, totalling 55.6%. An unexplained gap in the ring looked like
+   * a rendering fault rather than like "this part is not attributed".
    */
-  const known = slices.reduce((sum, slice) => sum + slice.share, 0);
-  const rest = 1 - known;
-  const REST = "\u0000rest";
+  const rest = 1 - slices.reduce((sum, slice) => sum + slice.share, 0);
   const shown = [
     ...slices.map((slice) => ({
       ...slice,
       // No slot means the palette ran out (past six channels). Render it in the
       // neutral grey rather than impersonating a known channel.
-      arc: slice.slot === undefined ? REST_ARC : arcClass(slice.slot),
+      fill: slice.slot === undefined ? REST_FILL : slotFill(slice.slot),
       swatch: slice.slot === undefined ? REST_SWATCH : swatchClass(slice.slot),
     })),
     // Under 0.05% is not worth a row: that much shortfall is rounding rather
     // than genuinely unattributed traffic.
     ...(rest > 0.0005
-      ? [{ key: REST, label: restLabel, share: rest, arc: REST_ARC, swatch: REST_SWATCH }]
+      ? [
+          {
+            key: "\u0000rest",
+            label: restLabel,
+            share: rest,
+            fill: REST_FILL,
+            swatch: REST_SWATCH,
+          },
+        ]
       : []),
   ];
-
   const summary = `Share of visits by channel: ${shown
     .map((slice) => `${slice.label} ${percent(slice.share)}`)
     .join(", ")}`;
+  const hovered = shown.find((slice) => slice.key === active);
 
-  let offset = 0;
   return (
     <div className="channel-chart flex flex-wrap items-center gap-4">
-      {/*
-        role="img" plus an aria-label that names every segment.
-        Hover is **purely additive**: the labels and percentages are already in
-        the legend to the right, so the arcs deliberately take no tabIndex —
-        focusable elements with no action behind them burden keyboard users
-        rather than help them.
-      */}
-      <svg
-        viewBox={`0 0 ${size} ${size}`}
-        className="shrink-0"
+      {/* Hover is **purely additive**: every label and percentage is in the list
+          beside the ring, so the ring takes no keyboard focus of its own. */}
+      <div
+        className="relative shrink-0"
         style={{ width: size, height: size }}
         role="img"
         aria-label={summary}
         onPointerLeave={() => setActive(null)}
       >
-        <title>{summary}</title>
-        {shown.map((slice) => {
-          // A 0.03% segment is under 1px and vanishes without a floor. The floor
-          // only affects segments too small to read as a proportion anyway, and
-          // their true share is printed in the legend beside them.
-          //
-          // The second clamp keeps the ring **inside one turn**. Shares come
-          // from the Provider, and since fields stopped being whitelisted they
-          // can sum past 1 (an aggregate sent alongside its own components, for
-          // instance). Past the turn, later arcs would paint over earlier ones
-          // with nothing on screen to show it.
-          //
-          // Clamp **the share term**, not the finished length. Clamped on the
-          // outside, the last segment is pinned to exactly its own remaining
-          // space: shares sum to 1 (the shortfall is appended as a segment), so
-          // room equals that segment's own arc length, and both the floor and
-          // the 0.6px overlap are stripped from it. Sorted by share, the last
-          // segment is **by construction the smallest** — the one that needs the
-          // floor most — and the closing seam at 12 o'clock reopens with it.
-          const room = Math.max(0, c - offset);
-          const length = Math.max(1.5, Math.min(slice.share * c, room)) + overlap;
-          const dash = `${length} ${c - length}`;
-          const dim = active !== null && active !== slice.key;
-          const node = (
-            <circle
-              key={slice.key}
-              cx={size / 2}
-              cy={size / 2}
-              r={r}
-              fill="none"
-              className={slice.arc}
-              strokeWidth={stroke}
-              strokeDasharray={dash}
-              strokeDashoffset={-offset}
-              opacity={dim ? 0.28 : 1}
-              transform={`rotate(-90 ${size / 2} ${size / 2})`}
-              onPointerEnter={() => setActive(slice.key)}
-            >
-              <title>{`${slice.label} ${percent(slice.share)}`}</title>
-            </circle>
-          );
-          offset = Math.min(c, offset + slice.share * c);
-          return node;
-        })}
+        <PieChart width={size} height={size} accessibilityLayer={false}>
+          <Pie
+            data={shown.map(({ key, label, share, fill }) => ({
+              key,
+              label,
+              // A 0.03% channel is under a pixel without a floor; its true share
+              // is printed in the list. Not Recharts' minAngle: that widens
+              // every segment, which drew a 52% channel as under half the ring.
+              drawn: Math.max(share, 0.012),
+              fill,
+              fillOpacity: active !== null && active !== key ? 0.28 : 1,
+            }))}
+            dataKey="drawn"
+            nameKey="label"
+            innerRadius="64%"
+            outerRadius="100%"
+            // From 12 o'clock, clockwise: the largest channel comes first.
+            startAngle={90}
+            endAngle={-270}
+            // Channels past the sixth share one grey, so only this line tells
+            // two of them apart.
+            stroke="var(--color-card)"
+            strokeWidth={1.5}
+            rootTabIndex={-1}
+            onMouseEnter={(_, index) => setActive(shown[index]?.key ?? null)}
+            {...STILL}
+          />
+        </PieChart>
         {/* Whichever segment you are on, its share prints in the middle, so the
-            eye does not have to travel between ring and legend to match them up. */}
-        {active !== null && (
-          <text
-            x={size / 2}
-            y={size / 2}
-            textAnchor="middle"
-            dominantBaseline="central"
-            className="fill-foreground text-body font-semibold tabular-nums"
-          >
-            {percent(shown.find((slice) => slice.key === active)?.share ?? 0)}
-          </text>
+            eye does not have to travel between ring and list. */}
+        {hovered && (
+          <span className="pointer-events-none absolute inset-0 grid place-items-center font-semibold tabular-nums">
+            {percent(hovered.share)}
+          </span>
         )}
-      </svg>
+      </div>
 
       <ul
         className="m-0 flex min-w-[180px] flex-1 list-none flex-col gap-1 p-0"
@@ -220,258 +198,236 @@ export function Donut({
 /**
  * Horizontal bars — for an **incomplete** whole (the top five countries, with
  * more not listed).
+ *
+ * The scale runs to 100%, not to the largest row. Against the largest, the first
+ * row is always a full bar, so 44.73% would read as everything.
+ *
+ * One colour throughout, **not categorical**: countries are an open set whose
+ * top five change with the domain, so colour could encode no identity here.
  */
 export function BarRows({
   rows,
+  label,
 }: {
   readonly rows: readonly { key: string; label: string; share: number }[];
+  /** What the bars show, for assistive technology. */
+  readonly label: string;
 }) {
-  // Normalised to 100%, not to the largest row. Against the largest, the first
-  // row is always a full bar, so 44.73% would draw as the whole width and read
-  // as everything.
-  //
-  // One colour throughout, **not categorical**. Countries are an open set whose
-  // top five change with the domain, so colour could encode no identity here;
-  // and five more colours would compete with the donut's six for the same
-  // channel. No opacity ramp either: rank is already stated three times over by
-  // bar length, row order and the printed percentage, and that ramp's lightest
-  // step sat at 1.24:1 on white.
+  const height = rows.length * 32;
   return (
-    <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
-      {rows.map((row) => (
-        <li key={row.key} className="-mx-1.5 rounded-sm px-1.5 py-0.5 hover:bg-muted">
-          <div className="flex items-baseline gap-2.5 text-body">
-            <span className="min-w-0">{row.label}</span>
-            <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-              {percent(row.share)}
-            </span>
-          </div>
-          <div className="bar-track mt-1 h-1.5 w-full rounded-full bg-border">
-            <div
-              className="bar-fill h-full rounded-full bg-accent"
-              style={{ width: `${row.share * 100}%` }}
-            />
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/**
- * Monthly visits — a **line**.
- *
- * This used to be bars, on the grounds that three months are three discrete
- * periods. Against real data that reasoning does not hold: on 52.8K -> 42.3K ->
- * 137.9K what a reader wants is the **change** (a drop, then a tripling), and
- * bars sit side by side leaving you to join them up in your head.
- *
- * The baseline still starts at 0, so there is nothing to apologise for about a
- * non-zero baseline: the heights are the true ratios.
- *
- * The line and points take the accent colour, and **the numbers take none** —
- * those two rows are the data itself and want maximum contrast, not a
- * decorative tint.
- *
- * The line is smoothed (see smoothPath): three points drawn as two straight
- * segments put a hard corner at the middle month, and that corner is an
- * artifact of the drawing rather than an event in the data.
- */
-/**
- * The path for the smoothed line.
- *
- * **Monotone** cubic interpolation (Fritsch-Carlson), not Catmull-Rom. The
- * difference shows on real data: on a series that dips and recovers, 52.8K ->
- * 42.3K -> 137.9K, Catmull-Rom carries the curve **past the trough** and back,
- * drawing a low point below 42.3K that never happened. Monotone interpolation
- * keeps the curve within the two points it joins, so it only rounds the corner
- * and never says anything the data did not.
- *
- * The tangents then become cubic Beziers: control points at a third of the run,
- * with the slope taken from that point's tangent.
- */
-function smoothPath(pts: readonly { x: number; y: number }[]): string {
-  const first = pts[0];
-  if (!first) return "";
-  if (pts.length === 1) return `M${first.x.toFixed(1)},${first.y.toFixed(1)}`;
-
-  const n = pts.length;
-  const dx: number[] = [];
-  const slope: number[] = [];
-  for (let i = 0; i < n - 1; i++) {
-    const a = pts[i];
-    const b = pts[i + 1];
-    if (!a || !b) continue;
-    const run = b.x - a.x;
-    dx.push(run);
-    slope.push(run === 0 ? 0 : (b.y - a.y) / run);
-  }
-
-  // Endpoints take the neighbouring segment's slope; an interior point whose
-  // neighbours slope **in opposite directions** is pinned to zero, and that is
-  // exactly where the no-overshoot guarantee comes from.
-  const m: number[] = [slope[0] ?? 0];
-  for (let i = 1; i < n - 1; i++) {
-    const back = slope[i - 1] ?? 0;
-    const fwd = slope[i] ?? 0;
-    if (back * fwd <= 0) {
-      m.push(0);
-      continue;
-    }
-    const w1 = 2 * (dx[i] ?? 0) + (dx[i - 1] ?? 0);
-    const w2 = (dx[i] ?? 0) + 2 * (dx[i - 1] ?? 0);
-    m.push((w1 + w2) / (w1 / back + w2 / fwd));
-  }
-  m.push(slope[n - 2] ?? 0);
-
-  let d = `M${first.x.toFixed(1)},${first.y.toFixed(1)}`;
-  for (let i = 0; i < n - 1; i++) {
-    const a = pts[i];
-    const b = pts[i + 1];
-    if (!a || !b) continue;
-    const run = (dx[i] ?? 0) / 3;
-    const c1y = a.y + (m[i] ?? 0) * run;
-    const c2y = b.y - (m[i + 1] ?? 0) * run;
-    d += ` C${(a.x + run).toFixed(1)},${c1y.toFixed(1)} ${(b.x - run).toFixed(1)},${c2y.toFixed(1)} ${b.x.toFixed(1)},${b.y.toFixed(1)}`;
-  }
-  return d;
-}
-
-export function MonthlyLine({
-  points,
-  format,
-}: {
-  readonly points: readonly { date: string; visits: number }[];
-  readonly format: (value: number) => string;
-}) {
-  const [hot, setHot] = useState<string | null>(null);
-  const W = 300;
-  const H = 108;
-  const top = 22;
-  const bottom = 78;
-  const left = 6;
-  const right = W - 6;
-  const max = Math.max(...points.map((point) => point.visits), 1);
-
-  const x = (index: number) =>
-    points.length <= 1 ? (left + right) / 2 : left + (index * (right - left)) / (points.length - 1);
-  // Zero baseline: y maps straight from value / max, with no compressed range.
-  const y = (value: number) => bottom - (value / max) * (bottom - top);
-
-  const coords = points.map((point, index) => ({ x: x(index), y: y(point.visits) }));
-  const line = smoothPath(coords);
-  const area = `${line} L${x(points.length - 1).toFixed(1)},${bottom} L${x(0).toFixed(1)},${bottom} Z`;
-
-  /*
-   * Labelling every point was drawn for three months. Twelve points on a
-   * 300-unit line leave 27 units per label, and the figures collide into one
-   * unreadable band. Past six points only the ends, the peak and the hovered
-   * point carry a figure, and month names thin out to about six, anchored on
-   * the last month so the newest one is always named.
-   */
-  const dense = points.length > 6;
-  const last = points.length - 1;
-  const peak = points.findIndex((point) => point.visits === max);
-  const monthStep = Math.ceil(points.length / 6);
-  const showValue = (index: number, date: string) =>
-    !dense || index === 0 || index === last || index === peak || hot === date;
-  const showMonth = (index: number) => !dense || (last - index) % monthStep === 0;
-  // An end point next to the peak would print its figure into the peak's: a
-  // spike in the second-to-last month is exactly when both matter. That end
-  // label drops below its point instead, where the line has already fallen.
-  const below = (index: number) =>
-    dense && index !== peak && (index === 0 || index === last) && Math.abs(index - peak) === 1;
-
-  return (
-    <svg
-      viewBox={`0 0 ${W} ${H}`}
-      className="w-full"
+    <div
       role="img"
-      aria-label={`Monthly visits: ${points
-        .map((point) => `${monthLabel(point.date)} ${point.visits.toLocaleString("en-US")}`)
-        .join(", ")}`}
-      onPointerLeave={() => setHot(null)}
+      aria-label={`${label}: ${rows.map((row) => `${row.label} ${percent(row.share)}`).join(", ")}`}
     >
-      <title>Monthly visits</title>
-      <line
-        x1={left}
-        y1={bottom}
-        x2={right}
-        y2={bottom}
-        stroke="currentColor"
-        strokeWidth="1"
-        className="text-border"
-      />
-      {/*
-        The area fill uses a tuned light token rather than accent plus opacity.
-        What translucency produces depends on what is behind it: in dark mode the
-        same 8% foreground muddies into grey, whereas --color-accent-soft has its
-        own value in each scheme.
-      */}
-      <path d={area} className="fill-accent-soft" />
-      <path
-        d={line}
-        fill="none"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="stroke-accent"
-      />
-      {points.map((point, index) => (
-        <g key={point.date}>
-          {/* A halo in the card colour, to lift the point off the line. */}
-          <circle cx={x(index)} cy={y(point.visits)} r="4.5" className="fill-card" />
-          <circle
-            cx={x(index)}
-            cy={y(point.visits)}
-            r={hot === point.date ? "4.5" : "3"}
-            className="fill-accent"
+      <ResponsiveContainer width="100%" height={height} initialDimension={{ width: 356, height }}>
+        <BarChart
+          data={[...rows]}
+          layout="vertical"
+          barSize={8}
+          margin={{ top: 0, right: 64, bottom: 0, left: 0 }}
+          accessibilityLayer={false}
+        >
+          <XAxis type="number" domain={[0, 1]} hide />
+          <YAxis
+            type="category"
+            dataKey="key"
+            // Keyed by code, since two rows could share a name.
+            tickFormatter={(key: string) => rows.find((row) => row.key === key)?.label ?? key}
+            width="auto"
+            interval={0}
+            tickMargin={8}
+            axisLine={false}
+            tickLine={false}
+            tick={{ ...TICK, fill: "var(--color-foreground)" }}
           />
-          {/*
-            Hovering a point swaps in the **exact figure**. The label normally
-            prints the compact form ("204.34M"), which is right for scanning but
-            cannot answer "how many exactly".
-            The hit area is a radius-12 circle, because a 3px dot is not aimable.
-          */}
-          <circle
-            cx={x(index)}
-            cy={y(point.visits)}
-            r="12"
-            fill="transparent"
-            onPointerEnter={() => setHot(point.date)}
-          />
-          {showValue(index, point.date) && (
-            <text
-              x={x(index)}
-              y={below(index) ? y(point.visits) + 17 : y(point.visits) - 11}
-              textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"}
-              className="fill-foreground text-small font-semibold"
-            >
-              {hot === point.date ? point.visits.toLocaleString("en-US") : format(point.visits)}
-            </text>
-          )}
-          {showMonth(index) && (
-            <text
-              x={x(index)}
-              y={H - 4}
-              textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"}
-              className="fill-muted-foreground text-small"
-            >
-              {monthLabel(point.date)}
-            </text>
-          )}
-        </g>
-      ))}
-    </svg>
+          <Bar
+            dataKey="share"
+            fill="var(--color-accent)"
+            radius={4}
+            minPointSize={2}
+            background={{ fill: "var(--color-border)", radius: 4 }}
+            {...STILL}
+          >
+            <LabelList dataKey="share" content={ShareAtEdge} />
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
   );
 }
 
-const monthLabel = (iso: string): string => {
+/** The share, in a column on the right edge, so the figures line up and never
+    sit on a bar. */
+function ShareAtEdge(props: {
+  readonly y?: string | number | undefined;
+  readonly height?: string | number | undefined;
+  readonly value?: unknown;
+}) {
+  const width = useChartWidth();
+  if (width === undefined || typeof props.value !== "number") return null;
+  return (
+    <text
+      x={width}
+      y={Number(props.y) + Number(props.height) / 2}
+      textAnchor="end"
+      dominantBaseline="central"
+      className="fill-muted-foreground text-small tabular-nums"
+    >
+      {percent(props.value)}
+    </text>
+  );
+}
+
+/**
+ * One bar on a track: a meter, or the bar under a table row. Its figure is
+ * always printed beside it, so it carries no label and takes no focus.
+ */
+export function TrackBar({
+  value,
+  max,
+  color = "var(--color-accent)",
+  width = "100%",
+  height = 6,
+}: {
+  readonly value: number;
+  readonly max: number;
+  readonly color?: string;
+  readonly width?: number | "100%";
+  readonly height?: number;
+}) {
+  return (
+    // The track is the box itself: Recharts draws no background for a zero.
+    <div aria-hidden className="rounded-full bg-border" style={{ width, height }}>
+      <ResponsiveContainer
+        width="100%"
+        height={height}
+        initialDimension={{ width: width === "100%" ? 120 : width, height }}
+      >
+        <BarChart
+          data={[{ value }]}
+          layout="vertical"
+          barSize={height}
+          margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
+          accessibilityLayer={false}
+        >
+          <XAxis type="number" domain={[0, max]} allowDataOverflow hide />
+          <YAxis type="category" hide />
+          <Bar
+            dataKey="value"
+            fill={color}
+            radius={height / 2}
+            // A small share still shows; zero stays empty.
+            minPointSize={value > 0 ? height : 0}
+            {...STILL}
+          />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+type Point = { readonly date: string; readonly visits: number };
+
+const MONTHS_HEIGHT = 168;
+
+/**
+ * Visits by month.
+ *
+ * Figures used to sit beside the points. That held for three months; with
+ * twelve, they ran into each other wherever the peak or the hovered month sat
+ * near an end. Now a value axis carries the scale, and the exact figure for any
+ * month is in the tooltip, which follows the pointer or the arrow keys.
+ */
+export function MonthlyVisits({ points }: { readonly points: readonly Point[] }) {
+  return (
+    <figure
+      className="monthly-visits m-0"
+      aria-label={`Monthly visits: ${points
+        .map((point) => `${monthName(point.date)} ${point.visits.toLocaleString("en-US")}`)
+        .join(", ")}`}
+    >
+      <ResponsiveContainer
+        width="100%"
+        height={MONTHS_HEIGHT}
+        // The size until the panel is measured, so the first frame is not empty.
+        initialDimension={{ width: 356, height: MONTHS_HEIGHT }}
+      >
+        <AreaChart data={[...points]} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+          <CartesianGrid vertical={false} stroke="var(--color-border)" />
+          <XAxis
+            dataKey="date"
+            tickFormatter={(date: string) => monthName(date)}
+            // Drops months that do not fit, and always names the newest one.
+            interval="preserveEnd"
+            minTickGap={12}
+            tickMargin={8}
+            axisLine={false}
+            tickLine={false}
+            tick={TICK}
+          />
+          <YAxis
+            // From zero, so the height of the area is the traffic. A site with
+            // no visits still needs a scale to sit at the bottom of.
+            domain={[0, points.some((point) => point.visits > 0) ? "auto" : 4]}
+            tickFormatter={(value: number) => compact(value)}
+            tickCount={4}
+            allowDecimals={false}
+            width="auto"
+            axisLine={false}
+            tickLine={false}
+            tick={TICK}
+          />
+          <Tooltip
+            cursor={{ stroke: "var(--color-muted-foreground)", strokeWidth: 1 }}
+            isAnimationActive={false}
+            content={({ active, payload }) => {
+              const point = payload?.[0]?.payload as Point | undefined;
+              return active && point ? <Readout point={point} /> : null;
+            }}
+          />
+          <Area
+            dataKey="visits"
+            // Monotone never dips below or rises above the months it joins, so
+            // the curve shows no high or low that did not happen.
+            type="monotone"
+            stroke="var(--color-accent)"
+            strokeWidth={2}
+            // Translucent, so the grid lines behind it stay readable.
+            fill="var(--color-accent)"
+            fillOpacity={0.12}
+            dot={false}
+            activeDot={{
+              r: 4,
+              fill: "var(--color-accent)",
+              stroke: "var(--color-card)",
+              strokeWidth: 2,
+            }}
+            {...STILL}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
+    </figure>
+  );
+}
+
+/** The exact figure; the axis only gives the scale. */
+export function Readout({ point }: { readonly point: Point }) {
+  return (
+    <div className="rounded-sm border border-border bg-card px-3 py-2">
+      <div className="font-semibold tabular-nums">{point.visits.toLocaleString("en-US")}</div>
+      <div className="text-small text-muted-foreground">
+        {monthName(point.date, { year: "numeric" })}
+      </div>
+    </div>
+  );
+}
+
+function monthName(iso: string, options: Intl.DateTimeFormatOptions = {}): string {
   const date = new Date(`${iso}T00:00:00Z`);
   return Number.isNaN(date.getTime())
     ? iso
-    : date.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
-};
+    : date.toLocaleString("en-US", { month: "short", timeZone: "UTC", ...options });
+}
 
 /**
  * A bounded 0–100 score.
@@ -507,7 +463,7 @@ export function Meter({
   const clamped = Math.max(0, Math.min(100, value));
   return (
     <div
-      className="meter-track mt-2 h-1.5 w-24 rounded-full bg-border"
+      className="mt-2 w-24"
       role="meter"
       aria-label={label}
       aria-valuenow={clamped}
@@ -516,10 +472,7 @@ export function Meter({
       {...(valueText ? { "aria-valuetext": valueText } : {})}
       data-tone={tone}
     >
-      <div
-        className={`meter-fill h-full rounded-full ${TONE_FILL[tone]}`}
-        style={{ width: `${clamped}%` }}
-      />
+      <TrackBar value={clamped} max={100} color={TONE_COLOR[tone]} width={96} />
     </div>
   );
 }

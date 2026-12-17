@@ -1,10 +1,13 @@
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { toneOf } from "../../domain/thresholds.js";
-import { Donut, Meter, MonthlyLine } from "../charts.jsx";
+import { BarRows, Donut, Meter } from "../charts.jsx";
 import { assignSlots } from "../palette.js";
+
+beforeAll(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
+afterAll(() => vi.unstubAllGlobals());
 
 async function render(node: React.ReactElement) {
   const container = document.createElement("div");
@@ -31,26 +34,17 @@ const donutOf = (order: readonly string[]) => {
 const legendRows = (container: HTMLElement) =>
   [...container.querySelectorAll("li")].map((li) => li.textContent ?? "");
 
-const CIRCUMFERENCE = 2 * Math.PI * ((104 - 18) / 2);
+const arcs = (container: HTMLElement) => [
+  ...container.querySelectorAll<SVGPathElement>(".recharts-sector"),
+];
 
-/** Each arc as [start, drawn length], read straight off dasharray and
-    dashoffset. */
-const arcExtents = (container: HTMLElement): readonly (readonly [number, number])[] =>
-  [...container.querySelectorAll("circle")]
-    .filter((circle) => circle.querySelector("title"))
-    .map((circle) => [
-      -Number(circle.getAttribute("stroke-dashoffset")),
-      Number(circle.getAttribute("stroke-dasharray")?.split(" ")[0]),
-    ]);
-
-const arcClasses = (container: HTMLElement) =>
+/** Each channel's fill, matched to the list by position. */
+const arcFills = (container: HTMLElement) =>
   new Map(
-    [...container.querySelectorAll("circle")]
-      .filter((circle) => circle.querySelector("title"))
-      .map((circle) => [
-        circle.querySelector("title")?.textContent?.split(" ")[0] ?? "",
-        circle.getAttribute("class") ?? "",
-      ]),
+    arcs(container).map((arc, index) => [
+      container.querySelectorAll("li span:nth-child(2)")[index]?.textContent ?? "",
+      arc.getAttribute("fill"),
+    ]),
   );
 
 /*
@@ -60,8 +54,8 @@ const arcClasses = (container: HTMLElement) =>
  * This test pins colour to the key rather than the index.
  */
 it("gives a channel the same colour no matter where it sorts", async () => {
-  const first = arcClasses(await render(donutOf(CHANNELS)));
-  const second = arcClasses(await render(donutOf([...CHANNELS].reverse())));
+  const first = arcFills(await render(donutOf(CHANNELS)));
+  const second = arcFills(await render(donutOf([...CHANNELS].reverse())));
 
   expect(first.size).toBe(CHANNELS.length);
   for (const channel of CHANNELS) expect(second.get(channel)).toBe(first.get(channel));
@@ -73,9 +67,9 @@ it("gives a channel the same colour no matter where it sorts", async () => {
    unfamiliar key still has to render. */
 it("still renders a channel it has never seen", async () => {
   const container = await render(donutOf(["search", "someFutureChannel"]));
-  const classes = [...arcClasses(container).values()];
+  const classes = [...arcFills(container).values()];
   expect(classes).toHaveLength(2);
-  for (const value of classes) expect(value).toMatch(/stroke-chart-[1-6]/);
+  for (const value of classes) expect(value).toMatch(/--color-chart-[1-6]/);
 });
 
 it.each([
@@ -104,70 +98,6 @@ it("names every meter", async () => {
   expect(meter?.getAttribute("aria-valuetext")).toBe("71 out of 100");
 });
 
-const SERIES = [
-  { date: "2026-06-01", visits: 2_530 },
-  { date: "2026-07-01", visits: 98_120 },
-  { date: "2026-08-01", visits: 135_820 },
-];
-
-const linePath = async (points: typeof SERIES) => {
-  const container = await render(
-    createElement(MonthlyLine, { points, format: (value: number) => String(value) }),
-  );
-  // The first path is the area, the second the line. The line has none of the
-  // L segments back to the baseline.
-  const paths = [...container.querySelectorAll("path")];
-  return paths[1]?.getAttribute("d") ?? "";
-};
-
-it("draws the trend as a curve, not two straight segments", async () => {
-  const d = await linePath(SERIES);
-  expect(d).toContain("C");
-  expect(d).not.toMatch(/\sL/);
-});
-
-/*
- * Smoothing must not **say more than the data does**.
- *
- * What matters is a series with **a turning point**: 52.8K -> 42.3K -> 137.9K
- * falls then rises, with the middle month at the trough. At that point
- * Catmull-Rom takes the tangent as the average of the slopes either side, so the
- * curve **carries on past the trough** before turning back — drawing a low point
- * below 42.3K that never happened. Monotone cubic interpolation pins the tangent
- * to zero at a turning point, so the curve stops at the trough.
- *
- * (A monotonically rising series cannot tell the two apart, which is why it
- * cannot be used to test this.)
- */
-const DIP = [
-  { date: "2026-06-01", visits: 52_800 },
-  { date: "2026-07-01", visits: 42_300 },
-  { date: "2026-08-01", visits: 137_900 },
-];
-
-it("never lets the curve overshoot a dip in the data", async () => {
-  const d = await linePath(DIP);
-  const ys = [...d.matchAll(/[-\d.]+,([-\d.]+)/g)].map((m) => Number(m[1]));
-  expect(ys.length).toBeGreaterThan(3);
-
-  const top = 22;
-  const bottom = 78;
-  const max = Math.max(...DIP.map((point) => point.visits));
-  const pointYs = DIP.map((point) => bottom - (point.visits / max) * (bottom - top));
-
-  for (const y of ys) {
-    expect(y).toBeGreaterThanOrEqual(Math.min(...pointYs) - 0.05);
-    // In SVG, larger y is lower. Passing the trough's y means drawing a lower
-    // point that does not exist.
-    expect(y).toBeLessThanOrEqual(Math.max(...pointYs) + 0.05);
-  }
-});
-
-it("still draws a single point without a curve", async () => {
-  const d = await linePath([SERIES[0] as (typeof SERIES)[number]]);
-  expect(d).toMatch(/^M[\d.]+,[\d.]+$/);
-});
-
 /*
  * The Provider does not guarantee all six channels. The shortfall must **have a
  * name**.
@@ -192,7 +122,7 @@ it("names the share the Provider did not attribute", async () => {
   expect(rows[3]).toContain("11.79%");
 
   // The ring closes as a result: four arcs, not three and a gap.
-  expect(arcClasses(container).size).toBe(4);
+  expect(arcFills(container).size).toBe(4);
 });
 
 it("leaves a complete whole alone", async () => {
@@ -232,7 +162,7 @@ it("never gives two channels the same colour", async () => {
     ["direct", "search", "aiAssistants"],
     ["mail", "unknownOne", "unknownTwo", "direct"],
   ]) {
-    const classes = [...arcClasses(await render(donutOf(order))).values()];
+    const classes = [...arcFills(await render(donutOf(order))).values()];
     expect(new Set(classes).size, order.join("+")).toBe(order.length);
   }
 });
@@ -266,108 +196,103 @@ it("never lends a known channel's colour to an overflow one", async () => {
     "aiAssistants",
     "affiliate",
   ];
-  const classes = arcClasses(await render(donutOf(order)));
+  const classes = arcFills(await render(donutOf(order)));
   expect(classes.size).toBe(order.length);
 
   const named = order.slice(0, 6).map((key) => classes.get(key));
   // The six known channels each get their own colour, with no repeats.
   expect(new Set(named).size).toBe(6);
   for (const overflow of ["aiAssistants", "affiliate"]) {
-    expect(classes.get(overflow), overflow).toBe("stroke-chart-rest");
+    expect(classes.get(overflow), overflow).toBe("var(--color-chart-rest)");
     expect(named, overflow).not.toContain(classes.get(overflow));
   }
 });
 
-/* When shares sum past 1, the arcs must not **wrap** around and paint over the
-   earlier ones. */
-it("keeps the ring from wrapping when shares overflow", async () => {
+/* Shares come from the Provider, so they can sum past 1. Every channel still
+   gets an arc, and its own share in the list. */
+it("draws every channel when shares overflow", async () => {
   const container = await render(
     createElement(Donut, {
       slices: [
         { key: "a", label: "a", share: 0.8, slot: 0 },
         { key: "b", label: "b", share: 0.8, slot: 1 },
-        { key: "c", label: "c", share: 0.8, slot: 2 },
       ],
     }),
   );
-  // The tolerance is the 1.5 floor plus the 0.6 overlap: once the space is used
-  // up each segment still draws its minimum visible length, but they stop at 12
-  // o'clock rather than wrapping. What has to be prevented is **unbounded**
-  // overrun, not these 2.1px.
-  for (const [start, drawn] of arcExtents(container))
-    expect(start + drawn).toBeLessThanOrEqual(CIRCUMFERENCE + 1.5 + 0.6 + 0.01);
+  expect(arcs(container)).toHaveLength(2);
+  expect(legendRows(container)).toEqual(["a80.00%", "b80.00%"]);
 });
 
-/*
- * The last segment is **the smallest** (sorted by share descending, with the
- * shortfall appended last), so it is the one that needs the floor most.
- *
- * Clamped on the outside, room pins it to exactly its own remaining space: with
- * shares summing to 1, room equals that segment's own arc length, so the 1.5px
- * floor and the 0.6px overlap are both stripped — a 0.2% channel draws at
- * 0.54px, invisible, while the legend still prints its percentage.
- */
-it("keeps the minimum arc length on the smallest, last slice", async () => {
+/* A 0.03% channel is under a pixel, so it gets a floor, and the floor must not
+   shrink a majority to under half the ring. */
+it("keeps the smallest channel visible", async () => {
   const container = await render(
     createElement(Donut, {
       slices: [
-        { key: "big", label: "big", share: 0.998, slot: 0 },
-        { key: "tiny", label: "tiny", share: 0.002, slot: 1 },
+        { key: "big", label: "big", share: 0.9997, slot: 0 },
+        { key: "tiny", label: "tiny", share: 0.0003, slot: 1 },
       ],
     }),
   );
-  const drawn = [...arcExtents(container)].map(([, length]) => length);
-  expect(drawn).toHaveLength(2);
-  // 0.2% is only 0.54px; the floor lifts it to something visible.
-  expect(drawn[1]).toBeGreaterThanOrEqual(1.5);
-});
+  const points =
+    arcs(container)[1]
+      ?.getAttribute("d")
+      ?.match(/-?[\d.]+/g)
+      ?.map(Number) ?? [];
+  // M x1,y1 A rx,ry,0,0,1, x2,y2: the outer edge, from start to end.
+  const [x1 = 0, y1 = 0, , , , , , x2 = 0, y2 = 0] = points;
+  expect(Math.hypot(x2 - x1, y2 - y1)).toBeGreaterThan(3);
 
-/* The closing seam must not reopen because of the clamp either: the last
-   segment keeps its 0.6px overlap. */
-it("keeps the closing seam covered on the last slice", async () => {
-  const container = await render(
+  const mixed = await render(
     createElement(Donut, {
-      slices: [
-        { key: "a", label: "a", share: 0.5, slot: 0 },
-        { key: "b", label: "b", share: 0.5, slot: 1 },
+      slices: [0.5213, 0.2432, 0.1044, 0.0935, 0.0229, 0.0116, 0.003].map((share, slot) => ({
+        key: String(slot),
+        label: String(slot),
+        share,
+        slot,
+      })),
+    }),
+  );
+  // The large-arc flag of the outer edge: 1 means more than half a turn.
+  expect(arcs(mixed)[0]?.getAttribute("d")).toMatch(/A\s*[\d.]+,[\d.]+,0,\s*1,/);
+});
+
+const barWidths = (container: HTMLElement) =>
+  [...container.querySelectorAll(".recharts-bar-rectangle path")].map((bar) =>
+    Number(bar.getAttribute("width")),
+  );
+
+/* Against the largest row, 44.73% would fill the track and read as everything. */
+it("scales country bars to the whole, and prints every name and share", async () => {
+  const container = await render(
+    createElement(BarRows, {
+      label: "Visitors by country",
+      rows: [
+        { key: "US", label: "United States", share: 0.4 },
+        { key: "IN", label: "India", share: 0.1 },
       ],
     }),
   );
-  const drawn = [...arcExtents(container)].map(([, length]) => length);
-  for (const length of drawn) expect(length).toBeGreaterThan(CIRCUMFERENCE / 2);
+  const [us = 0, india = 0] = barWidths(container);
+  const track = Number(
+    container.querySelector("path.recharts-bar-background-rectangle")?.getAttribute("width"),
+  );
+  expect(us / track).toBeCloseTo(0.4);
+  expect(india / track).toBeCloseTo(0.1);
+  for (const text of ["United States", "40.00%", "India", "10.00%"])
+    expect(container.textContent).toContain(text);
+  expect(container.querySelector("[role=img]")?.getAttribute("aria-label")).toBe(
+    "Visitors by country: United States 40.00%, India 10.00%",
+  );
 });
 
-/*
- * Twelve months on a 300-unit line leave 27 units per figure, and labelling
- * every point drew one unreadable band. Past six points only the ends, the
- * peak and the hovered point carry a figure, and about six months are named.
- */
-it("thins labels on a twelve-month line and names the newest month", async () => {
-  const visits = [4758, 5273, 6187, 8481, 8553, 9703, 8971, 8416, 8464, 10824, 23528, 14289];
-  const points = visits.map((value, index) => ({
-    date: `${index < 3 ? 2025 : 2026}-${String(((index + 9) % 12) + 1).padStart(2, "0")}-01`,
-    visits: value,
-  }));
-  const container = await render(
-    createElement(MonthlyLine, { points, format: (value: number) => String(value) }),
+it("fills a meter to its score, and leaves zero empty", async () => {
+  const meter = (value: number) =>
+    render(createElement(Meter, { value, label: "Domain Rating", tone: "good" }));
+  const container = await meter(50);
+  expect(barWidths(container)).toEqual([48]);
+  expect(container.querySelector(".recharts-bar-rectangle path")?.getAttribute("fill")).toBe(
+    "var(--color-good)",
   );
-  const texts = [...container.querySelectorAll("svg > g text")].map((node) => node.textContent);
-  const figures = texts.filter((text) => /^\d+$/.test(text ?? ""));
-  expect(figures).toEqual(["4758", "23528", "14289"]);
-  const months = texts.filter((text) => /^[A-Z][a-z]{2}$/.test(text ?? ""));
-  expect(months.length).toBeLessThanOrEqual(6);
-  expect(months.at(-1)).toBe("Sep");
-});
-
-it("still labels every point of a three-month line", async () => {
-  const points = [
-    { date: "2026-07-01", visits: 1 },
-    { date: "2026-08-01", visits: 2 },
-    { date: "2026-09-01", visits: 3 },
-  ];
-  const container = await render(
-    createElement(MonthlyLine, { points, format: (value: number) => String(value) }),
-  );
-  const texts = [...container.querySelectorAll("svg > g text")].map((node) => node.textContent);
-  expect(texts).toEqual(["1", "Jul", "2", "Aug", "3", "Sep"]);
+  expect(barWidths(await meter(0)).filter((width) => width > 0)).toEqual([]);
 });

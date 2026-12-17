@@ -18,7 +18,7 @@ import { formatUsd, usdToMicros } from "../ledger/micros.js";
 import { BUDGET_REACHED } from "../ledger/store.js";
 import { AiCitations } from "./AiCitations.jsx";
 import { AiCrawlers } from "./AiCrawlers.jsx";
-import { Meter, MonthlyLine } from "./charts.jsx";
+import { Meter } from "./charts.jsx";
 import { KeywordTable } from "./KeywordTable.jsx";
 import type { Tab } from "./navigation.js";
 import { PageChecks } from "./PageChecks.jsx";

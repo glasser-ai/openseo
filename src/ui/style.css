@@ -145,10 +145,6 @@
   /* The accent for the trend line. It is chart-1 — the same colour, rather than
      a second blue invented for the purpose. */
   --color-accent: oklch(0.5 0.15 254);
-  /* The area fill uses a tuned light token rather than accent plus opacity:
-     what translucency produces depends on what is behind it, and in dark mode it
-     muddies into a dirty blue. */
-  --color-accent-soft: oklch(0.95 0.02 254); /* #e6f0fc */
 
   --radius-token: 0.625rem;
   /* Controls and small blocks take the smaller step. The product has these two
@@ -203,7 +199,6 @@
     --color-chart-6: oklch(0.85 0.09 210); /* #83deee */
     --color-chart-rest: oklch(0.6 0 0); /* #808080  card 4.54 / ΔE 20.6 */
     --color-accent: oklch(0.7 0.15 254);
-    --color-accent-soft: oklch(0.28 0.045 254); /* #192a3f */
   }
 }
 
@@ -368,30 +363,18 @@ body,
 /*
  * Windows High Contrast / forced colours.
  *
- * In this mode the system replaces fill, stroke and background-color with its
- * own palette, so six arcs become one CanvasText, and so do six legend dots.
+ * In this mode the system replaces background-color with its own palette, so
+ * the legend dots all become one colour. Identity already lives in the labels,
+ * so the dots, which then carry nothing, are hidden.
  *
  * **Do not take the author colours back with forced-color-adjust: none** — the
- * user chose that theme for a reason. Go with it instead: identity already lives
- * entirely in the labels, so the legend dots, which now carry nothing, are
- * hidden; bars and meters recover "how far along" from Highlight plus a border.
- *
- * The donut arcs are left alone. Measured, Chrome still keeps SVG stroke colours
- * in this mode, so the segments stay separable; should a browser replace those
- * too, it degrades to "one ring, read the list" — the legend beside it names
- * every segment with its share, and still reads.
+ * user chose that theme for a reason. Chart marks are SVG, whose fills Chrome
+ * keeps in this mode; should a browser replace those too, every figure is still
+ * printed as text beside its mark.
  */
 @media (forced-colors: active) {
   .chart-swatch {
     display: none;
-  }
-  .meter-fill,
-  .bar-fill {
-    background: Highlight;
-  }
-  .meter-track,
-  .bar-track {
-    border: 1px solid CanvasText;
   }
 }
 

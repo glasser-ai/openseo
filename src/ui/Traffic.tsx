@@ -7,7 +7,7 @@ import {
   type SourceSlice,
   type TrafficPanel,
 } from "../domain/traffic.js";
-import { BarRows, Donut, Meter, MonthlyLine } from "./charts.jsx";
+import { BarRows, Donut, Meter, MonthlyVisits } from "./charts.jsx";
 import { assignSlots } from "./palette.js";
 import { Figure } from "./primitives.jsx";
 
@@ -143,7 +143,7 @@ export function Traffic({ panel }: { readonly panel: TrafficPanel }) {
             )}
           </div>
           <div className="mt-3">
-            <MonthlyLine points={monthly} format={compact} />
+            <MonthlyVisits points={monthly} />
           </div>
         </div>
       )}
@@ -221,6 +221,7 @@ export function Traffic({ panel }: { readonly panel: TrafficPanel }) {
               which would imply this is everything. */}
           <div className="mt-3">
             <BarRows
+              label="Visitors by country"
               rows={countries.map((country) => ({
                 key: country.code,
                 label: country.name,
