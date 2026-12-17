@@ -643,29 +643,31 @@ it("sends no page address to the audit when the query string may be private", as
   expect(container.textContent).toContain("cannot tell which page to look up");
 });
 
+const savedAudit = {
+  ...saved,
+  payload: {
+    kind: "fields",
+    fields: [{ label: "AI readiness score", value: "39" }],
+    audit: {
+      score: 39,
+      letter: "F",
+      label: "Poor",
+      cap: { reason: "noindex keeps the page out", blocked: true },
+      passed: 10,
+      warnings: 0,
+      failed: 1,
+      areas: [{ name: "Structured Data", score: null }],
+      problems: [{ title: "Indexability", status: "failed", message: "Remove noindex." }],
+      notes: ["robots.txt could not be read."],
+    },
+  },
+};
+
 it("shows a saved audit: score, what to fix and why the score is limited", async () => {
   const original = send.getMockImplementation()!;
   send.mockImplementation(async (message) =>
     message.type === "openseo:peek" && message.lookup === "ai-readiness"
-      ? {
-          ...saved,
-          payload: {
-            kind: "fields",
-            fields: [{ label: "AI readiness score", value: "39" }],
-            audit: {
-              score: 39,
-              letter: "F",
-              label: "Poor",
-              cap: { reason: "noindex keeps the page out", blocked: true },
-              passed: 10,
-              warnings: 0,
-              failed: 1,
-              areas: [{ name: "Structured Data", score: null }],
-              problems: [{ title: "Indexability", status: "failed", message: "Remove noindex." }],
-              notes: ["robots.txt could not be read."],
-            },
-          },
-        }
+      ? savedAudit
       : original(message),
   );
   await render(true, "ai");
@@ -679,4 +681,45 @@ it("shows a saved audit: score, what to fix and why the score is limited", async
     expect(container.textContent).toContain(text);
   expect(container.querySelector('[data-tone="bad"]')?.textContent).toBe("39");
   expect(auditLookups()).toEqual([]);
+});
+
+/* The worker saves the result before it replies, so the storage listener shows
+   the saved entry first and the reply then replaces it. */
+it("keeps the audit details when the lookup reply arrives after the saved entry", async () => {
+  const original = send.getMockImplementation()!;
+  let stored: unknown = null;
+  let reply: ((value: unknown) => void) | undefined;
+  send.mockImplementation(async (message) => {
+    if (message.lookup !== "ai-readiness") return original(message);
+    if (message.type === "openseo:peek") return stored;
+    return new Promise((resolve) => {
+      reply = resolve;
+    });
+  });
+  await render(true, "ai");
+  expect(auditLookups()).toHaveLength(1);
+  expect(container.textContent).not.toContain("What to fix");
+
+  stored = savedAudit;
+  await act(async () => {
+    for (const [listener] of vi.mocked(chrome.storage.onChanged.addListener).mock.calls)
+      listener({ "openseo:panel:audit": { newValue: savedAudit } }, "local");
+  });
+  expect(container.textContent).toContain("What to fix");
+
+  const { kind: _kind, ...result } = savedAudit.payload;
+  await act(async () =>
+    reply?.({
+      ok: true,
+      ...result,
+      runUrl: "https://example.test/reply",
+      chargeUsd: "0.0022",
+      cached: false,
+      fetchedAt: Date.now(),
+    }),
+  );
+  // The charge comes only from the reply, so the card now shows the reply.
+  expect(container.textContent).toContain("$0.0022");
+  expect(container.textContent).toContain("What to fix");
+  expect(container.textContent).toContain("Remove noindex.");
 });

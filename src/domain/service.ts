@@ -14,6 +14,7 @@ import {
   serialized,
   unresolvedRequest,
 } from "../ledger/store.js";
+import type { Audit } from "./audit.js";
 import { type PanelEntry, readPanel, readStoredPanel } from "./cache.js";
 import { epochFor, forgetEpoch } from "./epoch.js";
 import {
@@ -60,6 +61,7 @@ export type RunResult =
       readonly fields: readonly LookupField[];
       readonly keywords?: readonly KeywordRow[];
       readonly ranked?: readonly RankedRow[];
+      readonly audit?: Audit;
       readonly runUrl: string;
       readonly chargeUsd: string | null;
       /** This copy came from the cache and cost nothing. */
@@ -309,6 +311,7 @@ async function runLookupOnce(
         fields: cached.payload.fields,
         ...(cached.payload.keywords ? { keywords: cached.payload.keywords } : {}),
         ...(cached.payload.ranked ? { ranked: cached.payload.ranked } : {}),
+        ...(cached.payload.audit ? { audit: cached.payload.audit } : {}),
         runUrl: cached.runUrl,
         chargeUsd: cached.chargeUsd,
         cached: true,
@@ -354,6 +357,7 @@ async function runLookupOnce(
   let fields: readonly LookupField[] = [];
   let keywords: readonly KeywordRow[] | undefined;
   let ranked: readonly RankedRow[] | undefined;
+  let audit: Audit | null | undefined;
   let runUrl = "";
   let chargeUsd: string | null = null;
 
@@ -386,6 +390,7 @@ async function runLookupOnce(
       fields = lookup.extract(run.output);
       keywords = lookup.extractKeywords?.(run.output);
       ranked = lookup.extractRanked?.(run.output);
+      audit = lookup.extractAudit?.(run.output);
       runUrl = run.run_url;
       chargeUsd = run.charge_usd;
     },
@@ -458,6 +463,7 @@ async function runLookupOnce(
     fields,
     ...(keywords ? { keywords } : {}),
     ...(ranked ? { ranked } : {}),
+    ...(audit ? { audit } : {}),
     runUrl,
     chargeUsd,
     cached: false,
