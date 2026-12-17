@@ -20,6 +20,7 @@ import { formatUsd, usdToMicros } from "../ledger/micros.js";
 import { BUDGET_REACHED } from "../ledger/store.js";
 import { AiCitations } from "./AiCitations.jsx";
 import { AiCrawlers } from "./AiCrawlers.jsx";
+import { AiReadiness } from "./AiReadiness.jsx";
 import { Meter } from "./charts.jsx";
 import { KeywordTable } from "./KeywordTable.jsx";
 import type { Tab } from "./navigation.js";
@@ -67,7 +68,7 @@ const SECTIONS: Record<Tab, { readonly title: string; readonly ids: readonly Rep
   },
   // AI citations cost $0.132, more than the rest of the overview together, so
   // they are bought only when someone opens this section.
-  ai: { title: "AI search", ids: ["ai-citations"] },
+  ai: { title: "AI search", ids: ["ai-readiness", "ai-citations"] },
   backlinks: { title: "Backlinks", ids: ["domain-rating", "backlinks"] },
   site: { title: "Site", ids: ["company", "technologies"] },
 };
@@ -108,8 +109,8 @@ export function Report({
 }) {
   const { results, run, budgetEpoch } = report;
   const ids = SECTIONS[tab].ids;
-  // The page's keywords wait for the scan's address, and are not bought for a
-  // page that has none (see lookupTarget).
+  // Page reports wait for the scan's address, and are not bought for a page
+  // that has none (see lookupTarget).
   const page = target?.kind === "ok" ? target.url : "";
   const shown = ids.filter((id) => !PAGE_IDS.has(id) || page !== "");
 
@@ -315,12 +316,15 @@ export function Report({
       {tab === "ai" && <AiCrawlers scan={scan} />}
       {!hasKey && <ConnectKey onSettings={onSettings} />}
       {ids.some(byMarket) && <MarketPicker market={market} onMarket={onMarket} />}
-      {tab === "page" && target?.kind === "unsupported" && (
-        <section className="report-card">
-          <h2 className="text-section font-semibold tracking-tight">{TITLE["page-keywords"]}</h2>
-          <p className="mt-2 text-muted-foreground">{target.reason}</p>
-        </section>
-      )}
+      {target?.kind === "unsupported" &&
+        ids
+          .filter((id) => PAGE_IDS.has(id))
+          .map((id) => (
+            <section key={id} className="report-card">
+              <h2 className="text-section font-semibold tracking-tight">{TITLE[id]}</h2>
+              <p className="mt-2 text-muted-foreground">{target.reason}</p>
+            </section>
+          ))}
       {shown.map((id) => (
         <Panel
           key={id}
@@ -328,7 +332,7 @@ export function Report({
           domain={domain}
           market={
             PAGE_IDS.has(id)
-              ? `${pageName(page)} · ${marketLabel(id, market)}`
+              ? [pageName(page), marketLabel(id, market)].filter(Boolean).join(" · ")
               : marketLabel(id, market)
           }
           hasKey={hasKey}
@@ -431,6 +435,7 @@ const TAB_OF: Record<ReportId, Tab> = {
   competitors: "search",
   "top-pages": "search",
   "page-keywords": "page",
+  "ai-readiness": "ai",
   "ai-citations": "ai",
   company: "site",
   technologies: "site",
@@ -842,6 +847,8 @@ function Panel({
           />
         ) : (id === "competitors" || id === "top-pages") && payload.ranked ? (
           <RankedTable kind={id} rows={payload.ranked} domain={domain} />
+        ) : id === "ai-readiness" && payload.audit ? (
+          <AiReadiness audit={payload.audit} />
         ) : id === "ai-citations" ? (
           <AiCitations fields={payload.fields} />
         ) : layoutOf(id) === "facts" ? (

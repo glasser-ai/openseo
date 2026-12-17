@@ -1,3 +1,4 @@
+import type { Audit } from "./audit.js";
 import type { KeywordRow, LookupField, RankedRow } from "./lookups.js";
 import type { TrafficPanel } from "./traffic.js";
 
@@ -17,6 +18,7 @@ export type PanelPayload =
       readonly fields: readonly LookupField[];
       readonly keywords?: readonly KeywordRow[];
       readonly ranked?: readonly RankedRow[];
+      readonly audit?: Audit;
     }
   | { readonly kind: "traffic"; readonly panel: TrafficPanel }
   /**

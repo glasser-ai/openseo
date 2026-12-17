@@ -19,14 +19,19 @@ export async function persistPanel(
     const fields = lookup.extract(run.output);
     const keywords = lookup.extractKeywords?.(run.output);
     const ranked = lookup.extractRanked?.(run.output);
+    const audit = lookup.extractAudit?.(run.output);
     payload = fields.length
       ? {
           kind: "fields",
           fields,
           ...(keywords ? { keywords } : {}),
           ...(ranked ? { ranked } : {}),
+          ...(audit ? { audit } : {}),
         }
-      : { kind: "none", reason: "The Provider has no data for this domain." };
+      : {
+          kind: "none",
+          reason: `The Provider has no data for this ${lookup.subject === "page" ? "page" : "domain"}.`,
+        };
   } else if (record.provider === TRAFFIC_PROVIDER && record.endpoint === TRAFFIC_ENDPOINT) {
     const panel = extractTraffic(run.output);
     payload = panel
