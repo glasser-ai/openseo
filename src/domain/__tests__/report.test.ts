@@ -118,6 +118,25 @@ describe("report purchase and cache behavior", () => {
     });
     expect(api.dispatch).toHaveBeenCalledTimes(1);
   });
+  it("returns the audit with a new result and with a cached one", async () => {
+    const page = "https://example.com/blog";
+    const problem = { title: "Indexability", status: "failed", message: "Remove noindex." };
+    const audited: Run = {
+      ...run,
+      provider: "tabapi",
+      endpoint: "/audit/geo",
+      output: { score: 39, categories: [{ name: "Access", score: 0, checks: [problem] }] },
+    };
+    api.dispatch.mockImplementation(async (_request, persist) => {
+      await persist(audited);
+      return { kind: "settled", run: audited };
+    });
+    const audit = expect.objectContaining({ score: 39, problems: [problem] });
+    // Soft, so that a failure on one path does not hide the other.
+    expect.soft(await runLookup("ai-readiness", page)).toMatchObject({ cached: false, audit });
+    expect.soft(await runLookup("ai-readiness", page)).toMatchObject({ cached: true, audit });
+    expect(api.dispatch).toHaveBeenCalledTimes(1);
+  });
   it("retains old data for reading but expires its automatic reuse", async () => {
     await writePanel(lookup.endpoint, lookup.buildInput("example.com", DEFAULT_MARKET), {
       payload: { kind: "fields", fields: [{ label: "Domain Rating", value: "42" }] },

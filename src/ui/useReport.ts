@@ -240,6 +240,7 @@ export function useReport(domain: string, hasKey: boolean, market: string, page 
                 fields: reply.fields,
                 ...(reply.keywords ? { keywords: reply.keywords } : {}),
                 ...(reply.ranked ? { ranked: reply.ranked } : {}),
+                ...(reply.audit ? { audit: reply.audit } : {}),
               };
         patch(id, {
           entry: {
